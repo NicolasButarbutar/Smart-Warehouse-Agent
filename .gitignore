@@ -14,3 +14,8 @@ Thumbs.db
 # Berkas sementara uji persistensi
 data/processed/_probe_vectors.json
 docs/_report_build/
+
+# Rahasia dan artefak yang dibangkitkan ulang
+.env
+data/warehouse.db
+data/vectorstore/

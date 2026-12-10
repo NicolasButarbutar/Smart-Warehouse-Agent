@@ -1,0 +1,6 @@
+{
+  "model_name": "sentence-transformers/paraphrase-multilingual-mpnet-base-v2",
+  "chunk_words": 40,
+  "overlap_words": 8,
+  "threshold": 0.4688519686460495
+}

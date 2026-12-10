@@ -1,10 +1,15 @@
 # Alternatif instalasi tanpa uv: pip install -r requirements.txt
-# Modul M1 dan M2 hanya memakai pustaka standar; dependensi di bawah untuk M3.
+# Modul M1 dan M2 hanya memakai pustaka standar; dependensi di bawah untuk M3 dan M4.
 chromadb>=1.0,<2
 numpy>=1.26
 openpyxl>=3.1.5
 pypdf>=5.0
 sentence-transformers>=3.0,<6
+
+# Milestone 4
+fastmcp>=2,<3
+google-genai>=1
+python-dotenv>=1
 
 # Pengujian
 pytest>=8.0.0
