@@ -1,0 +1,319 @@
+"""Inti agen ReAct: orkestrasi RAG + MCP, validasi sitasi, dan transkrip."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+from fastmcp import Client
+from google.genai import types
+
+import kb_tool
+from llm_client import LLMClient, LLMResponse
+
+SYSTEM_REFERENCE_DATE = "2026-10-07"
+MAX_STEPS = 8
+MAX_REFORMULATIONS = 2
+MAX_TOOL_RETRIES = 1
+
+REFUSAL_SENTENCE = (
+    "Maaf, informasi tersebut tidak ditemukan dalam basis pengetahuan "
+    "maupun data operasional gudang yang tersedia."
+)
+
+DEFAULT_MCP_SERVER_PATH = Path(__file__).resolve().parent / "mcp_server.py"
+
+CITATION_PATTERN = re.compile(r"\[([A-Za-z0-9_-]+)\s*,\s*([^\]]+)\]")
+
+
+def build_system_prompt(reference_date: str = SYSTEM_REFERENCE_DATE) -> str:
+    """Menyusun prompt sistem untuk agen Smart Warehouse."""
+    return f"""Anda adalah asisten operasional Smart Warehouse yang akurat, jujur, dan patuh pada bukti.
+Tanggal acuan sistem saat ini adalah {reference_date} (akhir periode dataset). Gunakan tanggal ini jika ada pertanyaan terkait waktu relatif (misalnya "hari ini", "bulan ini", "minggu lalu").
+
+PEMBAGIAN ALAT:
+1. `cari_dokumen` (RAG): Gunakan untuk kebijakan, SOP, aturan kerja, definisi, prosedur, dan ketentuan tertulis perusahaan.
+2. Alat MCP gudang: Gunakan untuk data operasional (stok, SKU, transaksi, zona gudang, jadwal/optimasi).
+
+ATURAN KETAT:
+- Angka operasional (stok, jumlah, biaya, kapasitas, skor, tanggal transaksi) HANYA boleh diambil dari keluaran alat MCP. Jangan pernah mengarang atau memperkirakan angka.
+- Setiap pernyataan yang bersumber dari dokumen WAJIB menyertakan sitasi persis dalam format `[doc_id, bab]` sesuai metadata potongan yang diambil.
+- CEK KETERJAWABAN: Pastikan potongan dokumen yang ditemukan benar-benar memuat jawaban yang diminta, bukan sekadar memiliki topik yang mirip (contoh: jika ditanya tentang THR atau tunjangan hari raya tetapi potongan hanya membahas lembur atau shift, jangan dipaksakan menjawab).
+- Jika informasi tidak ditemukan atau tidak cukup untuk menjawab, gunakan kalimat penolakan baku berikut secara persis:
+  "{REFUSAL_SENTENCE}"
+
+KOREKSI DIRI:
+- Jika `cari_dokumen` mengembalikan `di_bawah_ambang: true`, rumuskan ulang kueri ke istilah formal/baku gudang lalu panggil ulang (maksimal {MAX_REFORMULATIONS} kali).
+- Jika alat MCP mengembalikan `ok: false` beserta field `saran`, perbaiki argumen sesuai `saran` dan coba lagi (maksimal {MAX_TOOL_RETRIES} kali per alat).
+- Jangan mengulangi panggilan alat yang sama persis dengan argumen yang sama."""
+
+
+CARI_DOKUMEN_DECLARATION = types.FunctionDeclaration(
+    name="cari_dokumen",
+    description=(
+        "Mencari potongan dokumen kebijakan dan SOP gudang menggunakan pencarian hybrid "
+        "(vektor + BM25). Mengembalikan potongan teks beserta doc_id, judul, bab, "
+        "top_similarity, dan sinyal di_bawah_ambang."
+    ),
+    parameters_json_schema={
+        "type": "object",
+        "properties": {
+            "kueri": {
+                "type": "string",
+                "description": "Kueri pencarian dalam bahasa Indonesia formal.",
+            },
+            "kategori": {
+                "type": "string",
+                "description": "Filter opsional kategori dokumen (misal: 'Rantai Dingin', 'SDM').",
+            },
+            "jenis": {
+                "type": "string",
+                "description": "Filter opsional jenis dokumen (misal: 'SOP', 'Kebijakan').",
+            },
+        },
+        "required": ["kueri"],
+    },
+)
+
+
+@dataclass
+class TraceStep:
+    """Satu langkah dalam transkrip ReAct."""
+
+    step: int
+    thought: Optional[str]
+    action: Optional[str] = None
+    action_input: Optional[Dict[str, Any]] = None
+    observation: Optional[Any] = None
+
+
+@dataclass
+class AgentResult:
+    """Hasil akhir eksekusi agen beserta transkrip lengkap."""
+
+    question: str
+    answer: str
+    trace: List[TraceStep] = field(default_factory=list)
+    tools_used: List[str] = field(default_factory=list)
+    citations_valid: bool = True
+    citation_issues: List[str] = field(default_factory=list)
+    stopped_reason: str = "final_answer"
+    timestamp: str = field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+def _mcp_tool_to_declaration(tool: Any) -> types.FunctionDeclaration:
+    """Mengonversi objek mcp.types.Tool menjadi Gemini FunctionDeclaration."""
+    schema = getattr(tool, "inputSchema", None) or {"type": "object", "properties": {}}
+    return types.FunctionDeclaration(
+        name=tool.name,
+        description=getattr(tool, "description", "") or "",
+        parameters_json_schema=schema,
+    )
+
+
+def _extract_mcp_result(call_result: Any) -> Any:
+    """Mengekstrak payload JSON/teks dari CallToolResult fastmcp."""
+    structured = getattr(call_result, "structured_content", None)
+    if structured is not None:
+        return structured
+    content = getattr(call_result, "content", None) or []
+    texts = [getattr(c, "text", None) for c in content if getattr(c, "text", None) is not None]
+    if not texts:
+        return {"ok": True}
+    joined = "\n".join(texts)
+    try:
+        return json.loads(joined)
+    except json.JSONDecodeError:
+        return {"text": joined}
+
+
+def _normalize(text: str) -> str:
+    return re.sub(r"\s+", " ", text.strip()).lower()
+
+
+def validate_citations(
+    answer: str,
+    retrieved_chunks: List[Dict[str, Any]],
+) -> Tuple[bool, List[str]]:
+    """Memvalidasi bahwa semua sitasi [doc_id, bab] berasal dari potongan yang diambil."""
+    issues: List[str] = []
+    valid_pairs = {
+        (_normalize(str(c.get("doc_id", ""))), _normalize(str(c.get("bab", ""))))
+        for c in retrieved_chunks
+    }
+    found = CITATION_PATTERN.findall(answer)
+    for doc_id, bab in found:
+        pair = (_normalize(doc_id), _normalize(bab))
+        if pair not in valid_pairs:
+            issues.append(f"Sitasi tidak ditemukan di potongan sesi ini: [{doc_id}, {bab}]")
+
+    is_refusal = REFUSAL_SENTENCE.lower() in answer.lower()
+    if retrieved_chunks and not found and not is_refusal:
+        issues.append("Jawaban menggunakan konteks dokumen tanpa menyertakan sitasi [doc_id, bab].")
+
+    return len(issues) == 0, issues
+
+
+async def run_agent_async(
+    question: str,
+    llm: LLMClient,
+    *,
+    mcp_target: Any = DEFAULT_MCP_SERVER_PATH,
+    rag_fn: Callable[..., Dict[str, Any]] = kb_tool.cari_dokumen,
+    max_steps: int = MAX_STEPS,
+    reference_date: str = SYSTEM_REFERENCE_DATE,
+) -> AgentResult:
+    """Menjalankan loop ReAct secara asinkron dengan klien MCP fastmcp."""
+    system_prompt = build_system_prompt(reference_date)
+
+    async with Client(mcp_target) as mcp_client:
+        mcp_tools = await mcp_client.list_tools()
+        declarations = [CARI_DOKUMEN_DECLARATION] + [
+            _mcp_tool_to_declaration(t) for t in mcp_tools
+        ]
+        gemini_tools = [types.Tool(function_declarations=declarations)]
+
+        contents: List[types.Content] = [
+            types.Content(role="user", parts=[types.Part.from_text(text=question)])
+        ]
+        trace: List[TraceStep] = []
+        tools_used: List[str] = []
+        seen_calls: Set[Tuple[str, str]] = set()
+        retrieved_chunks: List[Dict[str, Any]] = []
+        stopped_reason = "final_answer"
+        final_answer = ""
+
+        for step_num in range(1, max_steps + 1):
+            resp: LLMResponse = llm.generate(contents, gemini_tools, system_prompt)
+            if resp.raw_content is not None:
+                contents.append(resp.raw_content)
+
+            if not resp.tool_calls:
+                final_answer = (resp.text or "").strip()
+                trace.append(TraceStep(step=step_num, thought=final_answer))
+                break
+
+            fn_response_parts: List[types.Part] = []
+            for call in resp.tool_calls:
+                args_key = json.dumps(call.args, sort_keys=True, ensure_ascii=False)
+                call_sig = (call.name, args_key)
+
+                if call_sig in seen_calls:
+                    obs: Any = {
+                        "ok": False,
+                        "error": (
+                            f"Panggilan duplikat ditolak: {call.name} dengan argumen yang sama "
+                            "sudah pernah dijalankan."
+                        ),
+                    }
+                else:
+                    seen_calls.add(call_sig)
+                    if call.name not in tools_used:
+                        tools_used.append(call.name)
+                    if call.name == "cari_dokumen":
+                        try:
+                            obs = rag_fn(**call.args)
+                        except Exception as exc:
+                            obs = {"ok": False, "error": str(exc)}
+                        for chunk in obs.get("potongan", []):
+                            retrieved_chunks.append(chunk)
+                    else:
+                        try:
+                            raw_res = await mcp_client.call_tool(
+                                call.name, call.args, raise_on_error=False
+                            )
+                            obs = _extract_mcp_result(raw_res)
+                        except Exception as exc:
+                            obs = {"ok": False, "error": str(exc)}
+
+                trace.append(
+                    TraceStep(
+                        step=step_num,
+                        thought=resp.text,
+                        action=call.name,
+                        action_input=call.args,
+                        observation=obs,
+                    )
+                )
+                fn_response_parts.append(
+                    types.Part.from_function_response(
+                        name=call.name,
+                        response=obs if isinstance(obs, dict) else {"result": obs},
+                    )
+                )
+
+            contents.append(types.Content(role="user", parts=fn_response_parts))
+        else:
+            stopped_reason = "MAX_STEPS"
+            final_answer = (
+                "Maaf, batas maksimum langkah penalaran tercapai sebelum jawaban "
+                "akhir dapat disusun."
+            )
+
+        citations_valid, citation_issues = validate_citations(final_answer, retrieved_chunks)
+        if not citations_valid and stopped_reason == "final_answer":
+            fix_prompt = (
+                "Perbaiki sitasi pada jawabanmu. Masalah ditemukan:\n- "
+                + "\n- ".join(citation_issues)
+                + "\nGunakan hanya sitasi [doc_id, bab] dari potongan yang benar-benar diambil."
+            )
+            contents.append(
+                types.Content(role="user", parts=[types.Part.from_text(text=fix_prompt)])
+            )
+            fix_resp = llm.generate(contents, gemini_tools, system_prompt)
+            fixed_text = (fix_resp.text or "").strip()
+            if fixed_text:
+                final_answer = fixed_text
+                trace.append(
+                    TraceStep(
+                        step=len(trace) + 1,
+                        thought="Perbaikan sitasi setelah validasi.",
+                        action=None,
+                        observation={"perbaikan_sitasi": fixed_text},
+                    )
+                )
+                citations_valid, citation_issues = validate_citations(
+                    final_answer, retrieved_chunks
+                )
+
+    return AgentResult(
+        question=question,
+        answer=final_answer,
+        trace=trace,
+        tools_used=tools_used,
+        citations_valid=citations_valid,
+        citation_issues=citation_issues,
+        stopped_reason=stopped_reason,
+    )
+
+
+def run_agent(
+    question: str,
+    llm: LLMClient,
+    *,
+    mcp_target: Any = DEFAULT_MCP_SERVER_PATH,
+    rag_fn: Callable[..., Dict[str, Any]] = kb_tool.cari_dokumen,
+    max_steps: int = MAX_STEPS,
+    reference_date: str = SYSTEM_REFERENCE_DATE,
+) -> AgentResult:
+    """Pembungkus sinkron untuk run_agent_async."""
+    return asyncio.run(
+        run_agent_async(
+            question,
+            llm,
+            mcp_target=mcp_target,
+            rag_fn=rag_fn,
+            max_steps=max_steps,
+            reference_date=reference_date,
+        )
+    )
