@@ -19,3 +19,6 @@ docs/_report_build/
 .env
 data/warehouse.db
 data/vectorstore/
+data/processed/chunks.jsonl
+data/processed/corpus_clean/
+data/processed/ingest_report.json
