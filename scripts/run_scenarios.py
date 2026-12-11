@@ -8,7 +8,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List
+from typing import Any, Callable, List
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -74,6 +74,50 @@ SCENARIOS: List[Scenario] = [
         question="Tips menurunkan berat badan dengan cepat",
     ),
 ]
+
+
+GAGAL_LAYANAN = {"GALAT_LLM", "GALAT_MCP", "RESPONS_KOSONG"}
+BATAS_ULANG_API = 3
+JEDA_AWAL_ULANG = 30.0
+
+
+def _galat_sementara(exc: Exception) -> bool:
+    """Batas laju/kuota (429) atau layanan sedang penuh (503)."""
+    teks = str(exc)
+    return (
+        getattr(exc, "code", None) in (429, 503)
+        or "RESOURCE_EXHAUSTED" in teks
+        or "UNAVAILABLE" in teks
+    )
+
+
+class KlienDenganUlang:
+    """Membungkus klien LLM: coba ulang terbatas dengan jeda yang makin panjang."""
+
+    def __init__(
+        self,
+        llm: Any,
+        jeda_awal: float = JEDA_AWAL_ULANG,
+        tidur: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._llm = llm
+        self._jeda_awal = jeda_awal
+        self._tidur = tidur
+
+    def generate(self, *args: Any, **kwargs: Any) -> Any:
+        for percobaan in range(BATAS_ULANG_API + 1):
+            try:
+                return self._llm.generate(*args, **kwargs)
+            except Exception as exc:
+                if percobaan == BATAS_ULANG_API or not _galat_sementara(exc):
+                    raise
+                jeda = self._jeda_awal * 2**percobaan
+                print(
+                    f"[API sibuk/kuota ({getattr(exc, 'code', '?')}); coba ulang "
+                    f"{percobaan + 1}/{BATAS_ULANG_API} setelah {jeda:g} detik]",
+                    flush=True,
+                )
+                self._tidur(jeda)
 
 
 def _ringkas_observasi(obs: object) -> str:
@@ -151,7 +195,7 @@ def main() -> int:
 
     # Muat retriever satu kali di awal agar tidak memperlambat setiap skenario.
     kb_tool.get_retriever()
-    llm = GeminiClient(model=args.model)
+    llm = KlienDenganUlang(GeminiClient(model=args.model))
 
     for idx, skenario in enumerate(dipilih):
         if idx > 0 and args.delay > 0:
@@ -159,10 +203,18 @@ def main() -> int:
             time.sleep(args.delay)
 
         result = run_agent(skenario.question, llm)
+        gagal = result.stopped_reason in GAGAL_LAYANAN
+        # Sesi yang gagal tidak boleh menimpa atau menyamar sebagai transkrip lengkap.
         json_path, md_path = save_transcript(
-            result, output_dir=args.output_dir, prefix=skenario.slug
+            result,
+            output_dir=args.output_dir,
+            prefix=f"{skenario.slug}_gagal" if gagal else skenario.slug,
         )
         _cetak_ringkasan(skenario, result, json_path, md_path)
+        if gagal:
+            belum = ", ".join(s.code for s in dipilih[idx:])
+            print(f"\nBerhenti: {result.stopped_reason}. Belum selesai: {belum}.", file=sys.stderr)
+            return 1
 
     return 0
 
