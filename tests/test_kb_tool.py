@@ -98,3 +98,13 @@ def test_cari_dokumen_still_returns_hits_below_threshold(temp_kb):
     res = kb_tool.cari_dokumen("prosedur karantina barang", retriever=ret)
     assert res["di_bawah_ambang"] is True
     assert len(res["potongan"]) >= 1
+
+
+def test_build_retriever_memakai_path_bawaan(temp_kb, monkeypatch):
+    _, conf_path, vs_dir = temp_kb
+    monkeypatch.setattr(cfg, "KB_CONFIG_PATH", conf_path)
+    monkeypatch.setattr(cfg, "VECTORSTORE_DIR", vs_dir)
+    monkeypatch.setattr(cfg, "COLLECTION_NAME", "test_kb")
+    ret = kb_tool.build_retriever(embedder=HashingEmbedder())
+    assert ret.threshold == 0.25
+    assert kb_tool.cari_dokumen("rantai dingin", retriever=ret)["potongan"]

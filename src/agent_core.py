@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -11,10 +12,15 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from fastmcp import Client
+from fastmcp.client.transports import PythonStdioTransport
 from google.genai import types
 
 import kb_tool
+from kb import config as kb_config
 from llm_client import LLMClient, LLMResponse
+from mcp_server import galat
+
+log = logging.getLogger("gudang.agen")
 
 SYSTEM_REFERENCE_DATE = "2026-10-07"
 MAX_STEPS = 8
@@ -29,6 +35,23 @@ REFUSAL_SENTENCE = (
 DEFAULT_MCP_SERVER_PATH = Path(__file__).resolve().parent / "mcp_server.py"
 
 CITATION_PATTERN = re.compile(r"\[([A-Za-z0-9_-]+)\s*,\s*([^\]]+)\]")
+
+PESAN_GALAT = {
+    "MAX_STEPS": "Maaf, batas maksimum langkah penalaran tercapai sebelum jawaban akhir dapat disusun.",
+    "GALAT_LLM": "Maaf, layanan model bahasa gagal dipanggil sehingga pertanyaan belum bisa dijawab.",
+    "GALAT_MCP": "Maaf, server alat gudang tidak dapat dihubungi sehingga pertanyaan belum bisa dijawab.",
+    "RESPONS_KOSONG": "Maaf, model tidak mengembalikan jawaban. Silakan ulangi pertanyaan.",
+}
+
+
+def _nilai_metadata(kunci: str) -> List[str]:
+    """Nilai filter yang sah, dibaca dari manifest korpus."""
+    manifest = json.loads((kb_config.CORPUS_DIR / "manifest.json").read_text(encoding="utf-8"))
+    dokumen = manifest["dokumen"] if isinstance(manifest, dict) else manifest
+    return sorted({d[kunci] for d in dokumen})
+
+
+FILTER_SAH = {kunci: _nilai_metadata(kunci) for kunci in ("kategori", "jenis")}
 
 
 def build_system_prompt(reference_date: str = SYSTEM_REFERENCE_DATE) -> str:
@@ -46,6 +69,9 @@ ATURAN KETAT:
 - CEK KETERJAWABAN: Pastikan potongan dokumen yang ditemukan benar-benar memuat jawaban yang diminta, bukan sekadar memiliki topik yang mirip (contoh: jika ditanya tentang THR atau tunjangan hari raya tetapi potongan hanya membahas lembur atau shift, jangan dipaksakan menjawab).
 - Jika informasi tidak ditemukan atau tidak cukup untuk menjawab, gunakan kalimat penolakan baku berikut secara persis:
   "{REFUSAL_SENTENCE}"
+
+PENALARAN:
+- Sebelum memanggil alat, tuliskan satu kalimat singkat berisi alasan memilih alat tersebut.
 
 KOREKSI DIRI:
 - Jika `cari_dokumen` mengembalikan `di_bawah_ambang: true`, rumuskan ulang kueri ke istilah formal/baku gudang lalu panggil ulang (maksimal {MAX_REFORMULATIONS} kali).
@@ -69,11 +95,13 @@ CARI_DOKUMEN_DECLARATION = types.FunctionDeclaration(
             },
             "kategori": {
                 "type": "string",
-                "description": "Filter opsional kategori dokumen (misal: 'Rantai Dingin', 'SDM').",
+                "enum": FILTER_SAH["kategori"],
+                "description": "Filter opsional kategori dokumen. Kosongkan bila ragu.",
             },
             "jenis": {
                 "type": "string",
-                "description": "Filter opsional jenis dokumen (misal: 'SOP', 'Kebijakan').",
+                "enum": FILTER_SAH["jenis"],
+                "description": "Filter opsional jenis dokumen. Kosongkan bila ragu.",
             },
         },
         "required": ["kueri"],
@@ -164,6 +192,48 @@ def validate_citations(
     return len(issues) == 0, issues
 
 
+def _jalankan_cari_dokumen(
+    rag_fn: Callable[..., Dict[str, Any]], args: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Memvalidasi argumen lalu menjalankan RAG; galat berbentuk sama dengan alat MCP."""
+    asing = sorted(set(args) - {"kueri", *FILTER_SAH})
+    if asing:
+        return galat("ARGUMEN_TIDAK_DIKENAL", f"Argumen tidak dikenal: {', '.join(asing)}.",
+                     "Pakai hanya kueri, kategori, dan jenis.")
+    if "kueri" not in args:
+        return galat("ARGUMEN_KURANG", "Argumen kueri wajib diisi.", "Sertakan argumen kueri.")
+    if not isinstance(args["kueri"], str) or not args["kueri"].strip():
+        return galat("TIPE_SALAH", "kueri harus berupa teks yang tidak kosong.",
+                     "Isi kueri dengan pertanyaan dalam bahasa Indonesia.")
+    for kunci, sah in FILTER_SAH.items():
+        if args.get(kunci) not in (None, "") and args[kunci] not in sah:
+            return galat("NILAI_TIDAK_VALID", f"{kunci} {args[kunci]!r} tidak ada di korpus.",
+                         f"Pilih salah satu: {', '.join(sah)}; atau kosongkan.")
+    try:
+        return rag_fn(**args)
+    except kb_tool.KBNotReadyError as exc:
+        return galat("BASIS_PENGETAHUAN_BELUM_SIAP", str(exc),
+                     "Jangan ulangi; sampaikan bahwa basis pengetahuan belum dibangun.")
+    except Exception as exc:
+        log.exception("cari_dokumen gagal")
+        return galat("KESALAHAN_INTERNAL", f"cari_dokumen gagal dijalankan ({type(exc).__name__}).",
+                     "Jangan ulangi panggilan yang sama; sampaikan kegagalan ini kepada pengguna.")
+
+
+def _minta_llm(
+    llm: LLMClient, contents: List[types.Content], tools: List[types.Tool], system_prompt: str
+) -> Tuple[Optional[LLMResponse], Optional[Dict[str, Any]]]:
+    """Memanggil LLM; kegagalan dikembalikan sebagai galat terstruktur, bukan exception."""
+    try:
+        return llm.generate(contents, tools, system_prompt), None
+    except Exception as exc:
+        log.exception("Panggilan LLM gagal")
+        kode_http = getattr(exc, "code", None)
+        rincian = type(exc).__name__ + (f" {kode_http}" if kode_http else "")
+        return None, galat("GALAT_LLM", f"Panggilan model bahasa gagal ({rincian}).",
+                           "Periksa kunci API, kuota, dan koneksi, lalu ulangi pertanyaan.")
+
+
 async def run_agent_async(
     question: str,
     llm: LLMClient,
@@ -175,116 +245,141 @@ async def run_agent_async(
 ) -> AgentResult:
     """Menjalankan loop ReAct secara asinkron dengan klien MCP fastmcp."""
     system_prompt = build_system_prompt(reference_date)
+    trace: List[TraceStep] = []
+    tools_used: List[str] = []
+    seen_calls: Set[Tuple[str, str]] = set()
+    retrieved_chunks: List[Dict[str, Any]] = []
+    stopped_reason = "final_answer"
+    final_answer = ""
 
-    async with Client(mcp_target) as mcp_client:
-        mcp_tools = await mcp_client.list_tools()
-        declarations = [CARI_DOKUMEN_DECLARATION] + [
-            _mcp_tool_to_declaration(t) for t in mcp_tools
-        ]
-        gemini_tools = [types.Tool(function_declarations=declarations)]
+    def catat_galat(rincian: Dict[str, Any], thought: Optional[str] = None) -> None:
+        trace.append(TraceStep(step=len(trace) + 1, thought=thought, observation=rincian))
 
-        contents: List[types.Content] = [
-            types.Content(role="user", parts=[types.Part.from_text(text=question)])
-        ]
-        trace: List[TraceStep] = []
-        tools_used: List[str] = []
-        seen_calls: Set[Tuple[str, str]] = set()
-        retrieved_chunks: List[Dict[str, Any]] = []
-        stopped_reason = "final_answer"
-        final_answer = ""
+    try:
+        if isinstance(mcp_target, (str, Path)):
+            # keep_alive=False: proses server ikut berhenti saat sesi selesai.
+            mcp_target = PythonStdioTransport(mcp_target, keep_alive=False)
+        async with Client(mcp_target) as mcp_client:
+            mcp_tools = await mcp_client.list_tools()
+            declarations = [CARI_DOKUMEN_DECLARATION] + [
+                _mcp_tool_to_declaration(t) for t in mcp_tools
+            ]
+            gemini_tools = [types.Tool(function_declarations=declarations)]
 
-        for step_num in range(1, max_steps + 1):
-            resp: LLMResponse = llm.generate(contents, gemini_tools, system_prompt)
-            if resp.raw_content is not None:
-                contents.append(resp.raw_content)
+            contents: List[types.Content] = [
+                types.Content(role="user", parts=[types.Part.from_text(text=question)])
+            ]
 
-            if not resp.tool_calls:
-                final_answer = (resp.text or "").strip()
-                trace.append(TraceStep(step=step_num, thought=final_answer))
-                break
+            for step_num in range(1, max_steps + 1):
+                resp, kegagalan = _minta_llm(llm, contents, gemini_tools, system_prompt)
+                if kegagalan:
+                    catat_galat(kegagalan)
+                    stopped_reason = "GALAT_LLM"
+                    break
+                if resp.raw_content is not None:
+                    contents.append(resp.raw_content)
 
-            fn_response_parts: List[types.Part] = []
-            for call in resp.tool_calls:
-                args_key = json.dumps(call.args, sort_keys=True, ensure_ascii=False)
-                call_sig = (call.name, args_key)
+                if not resp.tool_calls:
+                    final_answer = (resp.text or "").strip()
+                    if not final_answer:
+                        stopped_reason = "RESPONS_KOSONG"
+                    if resp.thought:
+                        trace.append(TraceStep(step=step_num, thought=resp.thought))
+                    break
 
-                if call_sig in seen_calls:
-                    obs: Any = {
-                        "ok": False,
-                        "error": (
+                thought = "\n".join(t for t in (resp.thought, resp.text) if t) or None
+                fn_response_parts: List[types.Part] = []
+                for call in resp.tool_calls:
+                    args_key = json.dumps(call.args, sort_keys=True, ensure_ascii=False)
+                    call_sig = (call.name, args_key)
+
+                    if call_sig in seen_calls:
+                        obs: Any = galat(
+                            "PANGGILAN_DUPLIKAT",
                             f"Panggilan duplikat ditolak: {call.name} dengan argumen yang sama "
-                            "sudah pernah dijalankan."
-                        ),
-                    }
-                else:
-                    seen_calls.add(call_sig)
-                    if call.name not in tools_used:
-                        tools_used.append(call.name)
-                    if call.name == "cari_dokumen":
-                        try:
-                            obs = rag_fn(**call.args)
-                        except Exception as exc:
-                            obs = {"ok": False, "error": str(exc)}
-                        for chunk in obs.get("potongan", []):
-                            retrieved_chunks.append(chunk)
+                            "sudah pernah dijalankan.",
+                            "Pakai hasil sebelumnya, ubah argumen, atau susun jawaban akhir.",
+                        )
                     else:
-                        try:
-                            raw_res = await mcp_client.call_tool(
-                                call.name, call.args, raise_on_error=False
-                            )
-                            obs = _extract_mcp_result(raw_res)
-                        except Exception as exc:
-                            obs = {"ok": False, "error": str(exc)}
+                        seen_calls.add(call_sig)
+                        if call.name not in tools_used:
+                            tools_used.append(call.name)
+                        if call.name == "cari_dokumen":
+                            obs = _jalankan_cari_dokumen(rag_fn, call.args)
+                            retrieved_chunks.extend(obs.get("potongan", []))
+                        else:
+                            try:
+                                raw_res = await mcp_client.call_tool(
+                                    call.name, call.args, raise_on_error=False
+                                )
+                                obs = _extract_mcp_result(raw_res)
+                            except Exception as exc:
+                                log.exception("Panggilan alat MCP %s gagal", call.name)
+                                obs = galat(
+                                    "KESALAHAN_INTERNAL",
+                                    f"Alat {call.name} gagal dipanggil ({type(exc).__name__}).",
+                                    "Jangan ulangi panggilan yang sama; sampaikan kegagalan ini.",
+                                )
 
-                trace.append(
-                    TraceStep(
-                        step=step_num,
-                        thought=resp.text,
-                        action=call.name,
-                        action_input=call.args,
-                        observation=obs,
+                    trace.append(
+                        TraceStep(
+                            step=step_num,
+                            thought=thought,
+                            action=call.name,
+                            action_input=call.args,
+                            observation=obs,
+                        )
                     )
-                )
-                fn_response_parts.append(
-                    types.Part.from_function_response(
+                    thought = None  # satu thought untuk semua panggilan pada putaran yang sama
+                    bagian = types.Part.from_function_response(
                         name=call.name,
                         response=obs if isinstance(obs, dict) else {"result": obs},
                     )
+                    bagian.function_response.id = call.id
+                    fn_response_parts.append(bagian)
+
+                contents.append(types.Content(role="user", parts=fn_response_parts))
+            else:
+                stopped_reason = "MAX_STEPS"
+
+            if stopped_reason != "final_answer":
+                final_answer = PESAN_GALAT[stopped_reason]
+                citations_valid, citation_issues = True, []
+            else:
+                citations_valid, citation_issues = validate_citations(final_answer, retrieved_chunks)
+
+            if not citations_valid:
+                fix_prompt = (
+                    "Perbaiki sitasi pada jawabanmu. Masalah ditemukan:\n- "
+                    + "\n- ".join(citation_issues)
+                    + "\nGunakan hanya sitasi [doc_id, bab] dari potongan yang benar-benar diambil."
                 )
-
-            contents.append(types.Content(role="user", parts=fn_response_parts))
-        else:
-            stopped_reason = "MAX_STEPS"
-            final_answer = (
-                "Maaf, batas maksimum langkah penalaran tercapai sebelum jawaban "
-                "akhir dapat disusun."
-            )
-
-        citations_valid, citation_issues = validate_citations(final_answer, retrieved_chunks)
-        if not citations_valid and stopped_reason == "final_answer":
-            fix_prompt = (
-                "Perbaiki sitasi pada jawabanmu. Masalah ditemukan:\n- "
-                + "\n- ".join(citation_issues)
-                + "\nGunakan hanya sitasi [doc_id, bab] dari potongan yang benar-benar diambil."
-            )
-            contents.append(
-                types.Content(role="user", parts=[types.Part.from_text(text=fix_prompt)])
-            )
-            fix_resp = llm.generate(contents, gemini_tools, system_prompt)
-            fixed_text = (fix_resp.text or "").strip()
-            if fixed_text:
-                final_answer = fixed_text
-                trace.append(
-                    TraceStep(
-                        step=len(trace) + 1,
-                        thought="Perbaikan sitasi setelah validasi.",
-                        action=None,
-                        observation={"perbaikan_sitasi": fixed_text},
+                contents.append(
+                    types.Content(role="user", parts=[types.Part.from_text(text=fix_prompt)])
+                )
+                fix_resp, kegagalan = _minta_llm(llm, contents, gemini_tools, system_prompt)
+                if kegagalan:
+                    catat_galat(kegagalan, "Perbaikan sitasi gagal; jawaban awal dipertahankan.")
+                elif (fix_resp.text or "").strip():
+                    final_answer = fix_resp.text.strip()
+                    trace.append(
+                        TraceStep(
+                            step=len(trace) + 1,
+                            thought="Perbaikan sitasi setelah validasi.",
+                            action=None,
+                            observation={"perbaikan_sitasi": final_answer},
+                        )
                     )
-                )
-                citations_valid, citation_issues = validate_citations(
-                    final_answer, retrieved_chunks
-                )
+                    citations_valid, citation_issues = validate_citations(
+                        final_answer, retrieved_chunks
+                    )
+    except Exception as exc:
+        log.exception("Sesi server alat gagal")
+        catat_galat(galat("GALAT_MCP", f"Server alat gudang gagal ({type(exc).__name__}).",
+                          "Jalankan `uv run python src/mcp_server.py` untuk memeriksa server."))
+        stopped_reason = "GALAT_MCP"
+        final_answer = PESAN_GALAT[stopped_reason]
+        citations_valid, citation_issues = True, []
 
     return AgentResult(
         question=question,

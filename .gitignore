@@ -22,3 +22,6 @@ data/vectorstore/
 data/processed/chunks.jsonl
 data/processed/corpus_clean/
 data/processed/ingest_report.json
+
+# Transkrip agen (hasil menjalankan, bukan sumber)
+results/transcripts/

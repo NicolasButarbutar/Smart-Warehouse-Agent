@@ -29,6 +29,7 @@ class LLMResponse:
     text: Optional[str] = None
     tool_calls: List[ToolCall] = field(default_factory=list)
     raw_content: Optional[types.Content] = None
+    thought: Optional[str] = None  # ringkasan penalaran model, bukan bagian jawaban
 
 
 class LLMClient(Protocol):
@@ -68,6 +69,8 @@ class GeminiClient:
             tools=tools or None,
             temperature=temperature,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+            # Tanpa ini Gemini 2.5 tidak mengirim ringkasan penalaran untuk transkrip.
+            thinking_config=types.ThinkingConfig(include_thoughts=True),
         )
         response = self._client.models.generate_content(
             model=self.model,
@@ -83,18 +86,11 @@ class GeminiClient:
             )
             for fc in (response.function_calls or [])
         ]
-        text = None
-        if not calls:
-            text = response.text
-        else:
-            # Ambil teks thought/narasi jika model menyertakan teks bersama function_call
-            parts_text = [
-                p.text
-                for p in (raw_content.parts if raw_content and raw_content.parts else [])
-                if getattr(p, "text", None)
-            ]
-            text = "\n".join(parts_text) if parts_text else None
-        return LLMResponse(text=text, tool_calls=calls, raw_content=raw_content)
+        parts = raw_content.parts if raw_content and raw_content.parts else []
+        text = "".join(p.text for p in parts if p.text and not p.thought).strip()
+        thought = "\n".join(p.text.strip() for p in parts if p.text and p.thought)
+        return LLMResponse(text=text or None, tool_calls=calls, raw_content=raw_content,
+                           thought=thought or None)
 
 
 class FakeLLM:
