@@ -101,6 +101,7 @@ class KlienDenganUlang:
         tidur: Callable[[float], None] = time.sleep,
     ) -> None:
         self._llm = llm
+        self.model = getattr(llm, "model", None)
         self._jeda_awal = jeda_awal
         self._tidur = tidur
 

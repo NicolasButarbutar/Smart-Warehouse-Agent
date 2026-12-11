@@ -34,7 +34,7 @@ def _panggil(klien):
 def test_permintaan_mematikan_afc_dan_meminta_thought():
     klien, terkirim = _klien_tiruan([{"text": "ok"}])
     _panggil(klien)
-    assert terkirim["path"] == "models/gemini-2.5-flash:generateContent"
+    assert terkirim["path"] == "models/gemini-3.5-flash:generateContent"
     konfig = json.dumps(terkirim["body"])
     assert "includeThoughts" in konfig or "include_thoughts" in konfig
     assert "cari_dokumen" in konfig

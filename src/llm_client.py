@@ -1,4 +1,4 @@
-"""Pembungkus klien LLM Gemini 2.5 Flash dan FakeLLM berskrip untuk pengujian."""
+"""Pembungkus klien LLM Gemini 3.5 Flash dan FakeLLM berskrip untuk pengujian."""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
-DEFAULT_MODEL = "gemini-2.5-flash"
+# gemini-2.5-flash dibalas 404 untuk kunci API baru, sehingga dipakai penerusnya.
+DEFAULT_MODEL = "gemini-3.5-flash"
 
 
 @dataclass
@@ -45,7 +46,7 @@ class LLMClient(Protocol):
 
 
 class GeminiClient:
-    """Klien Gemini 2.5 Flash dengan automatic function calling dimatikan."""
+    """Klien Gemini dengan automatic function calling dimatikan."""
 
     def __init__(self, api_key: Optional[str] = None, model: str = DEFAULT_MODEL) -> None:
         load_dotenv()
@@ -69,7 +70,7 @@ class GeminiClient:
             tools=tools or None,
             temperature=temperature,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-            # Tanpa ini Gemini 2.5 tidak mengirim ringkasan penalaran untuk transkrip.
+            # Tanpa ini Gemini tidak mengirim ringkasan penalaran untuk transkrip.
             thinking_config=types.ThinkingConfig(include_thoughts=True),
         )
         response = self._client.models.generate_content(

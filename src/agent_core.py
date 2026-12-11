@@ -135,6 +135,7 @@ class AgentResult:
     citations_valid: bool = True
     citation_issues: List[str] = field(default_factory=list)
     stopped_reason: str = "final_answer"
+    model: Optional[str] = None
     timestamp: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
@@ -476,6 +477,7 @@ async def run_agent_async(
         citations_valid=citations_valid,
         citation_issues=citation_issues,
         stopped_reason=stopped_reason,
+        model=getattr(llm, "model", None),
     )
 
 
