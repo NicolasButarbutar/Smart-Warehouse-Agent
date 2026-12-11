@@ -52,3 +52,43 @@ def test_function_call_diurai():
     hasil = _panggil(klien)
     assert [(c.name, c.args) for c in hasil.tool_calls] == [("cari_dokumen", {"kueri": "suhu"})]
     assert hasil.text is None
+
+
+# --- Panggilan alat yang bocor sebagai teks ----------------------------------
+
+def _klien_berurutan(*balasan):
+    klien = GeminiClient(api_key="kunci-uji")
+    panggilan = []
+
+    def request(method, path, body, http_options=None):
+        panggilan.append(body)
+        isi = balasan[min(len(panggilan), len(balasan)) - 1]
+        return types.HttpResponse(headers={}, body=json.dumps({"candidates": [isi]}))
+
+    klien._client._api_client.request = request
+    return klien, panggilan
+
+
+BOCOR = {"content": {"role": "model", "parts": [
+    {"text": "Saya akan membuat jadwal. responsive_call:default_api:buat_jadwal_shift{n_hari:5}"}]}}
+BAIK = {"content": {"role": "model", "parts": [
+    {"functionCall": {"name": "cari_dokumen", "args": {"kueri": "suhu"}}}]}}
+
+
+def test_panggilan_bocor_diulang_sampai_function_call_muncul():
+    klien, panggilan = _klien_berurutan(BOCOR, BAIK)
+    hasil = _panggil(klien)
+    assert [c.name for c in hasil.tool_calls] == ["cari_dokumen"]
+    assert len(panggilan) == 2
+
+
+def test_panggilan_bocor_menyerah_setelah_batas_ulang():
+    klien, panggilan = _klien_berurutan(BOCOR)
+    hasil = _panggil(klien)
+    assert hasil.tool_calls == [] and len(panggilan) == 3
+
+
+def test_model_dari_env(monkeypatch):
+    monkeypatch.setenv("GEMINI_MODEL", "model-uji")
+    assert GeminiClient(api_key="kunci-uji").model == "model-uji"
+    assert GeminiClient(api_key="kunci-uji", model="eksplisit").model == "eksplisit"

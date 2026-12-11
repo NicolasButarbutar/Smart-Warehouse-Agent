@@ -452,3 +452,21 @@ def test_coba_ulang_mcp_berhasil_tetap_izinkan_panggilan_berikutnya():
         LLMResponse(text="Stok SKU-001 dan SKU-002 masing-masing 42."),
     ])
     assert [s.observation["ok"] for s in res.trace] == [False, True, True]
+
+
+def test_perbaikan_sitasi_menyodorkan_sitasi_sah_tanpa_placeholder():
+    terlihat = []
+
+    def skrip(contents, tools, system_prompt):
+        terlihat.append(contents[-1].parts[0].text)
+        if len(terlihat) == 1:
+            return _panggil_rag(kueri="suhu rantai dingin")
+        if len(terlihat) == 2:
+            return LLMResponse(text="Suhu wajib 2-8 derajat Celsius [SOP-03, Bab 1].")
+        return LLMResponse(text="Suhu wajib 2-8 derajat Celsius [SOP-03, Bab 2].")
+
+    res = _tanya(skrip)
+    perintah = terlihat[-1]
+    assert "[SOP-03, Bab 2]" in perintah
+    assert "[doc_id, bab]" not in perintah
+    assert res.citations_valid is True

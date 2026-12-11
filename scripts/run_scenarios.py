@@ -173,8 +173,8 @@ def main() -> int:
     )
     parser.add_argument(
         "--model",
-        default=DEFAULT_MODEL,
-        help=f"Nama model Gemini (default: {DEFAULT_MODEL}).",
+        default=None,
+        help=f"Nama model Gemini (default: env GEMINI_MODEL, lalu {DEFAULT_MODEL}).",
     )
     parser.add_argument(
         "--output-dir",

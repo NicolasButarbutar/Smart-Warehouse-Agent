@@ -69,7 +69,7 @@ PEMBAGIAN ALAT:
 
 ATURAN KETAT:
 - Angka operasional (stok, jumlah, biaya, kapasitas, skor, tanggal transaksi) HANYA boleh diambil dari keluaran alat MCP. Jangan pernah mengarang atau memperkirakan angka.
-- Setiap pernyataan yang bersumber dari dokumen WAJIB menyertakan sitasi persis dalam format `[doc_id, bab]` sesuai metadata potongan yang diambil.
+- Setiap pernyataan yang bersumber dari dokumen WAJIB menyertakan sitasi berupa tanda kurung siku berisi nilai bidang `doc_id`, koma, lalu nilai bidang `bab` yang disalin PERSIS dari potongan yang diambil, lengkap dengan nomor dan judul babnya (misalnya `[SOP-05, 2. Penyimpangan Suhu dan Keputusan Mutu]`). Jangan menyingkat menjadi "Bab 2" dan jangan mengutip bab yang tidak pernah diambil.
 - CEK KETERJAWABAN: Pastikan potongan dokumen yang ditemukan benar-benar memuat jawaban yang diminta, bukan sekadar memiliki topik yang mirip (contoh: jika ditanya tentang THR atau tunjangan hari raya tetapi potongan hanya membahas lembur atau shift, jangan dipaksakan menjawab).
 - Jika informasi tidak ditemukan atau tidak cukup untuk menjawab, gunakan kalimat penolakan baku berikut secara persis:
   "{REFUSAL_SENTENCE}"
@@ -80,7 +80,8 @@ PENALARAN:
 KOREKSI DIRI:
 - Jika `cari_dokumen` mengembalikan `di_bawah_ambang: true`, rumuskan ulang kueri ke istilah formal/baku gudang lalu panggil ulang (maksimal {MAX_REFORMULATIONS} kali).
 - Jika alat MCP mengembalikan `ok: false` beserta field `saran`, perbaiki argumen sesuai `saran` dan coba lagi (maksimal {MAX_TOOL_RETRIES} kali per alat).
-- Jangan mengulangi panggilan alat yang sama persis dengan argumen yang sama."""
+- Jangan mengulangi panggilan alat yang sama persis dengan argumen yang sama.
+- Teruskan ID/kode (SKU, rak, pesanan) PERSIS seperti ditulis pengguna ke alat; jangan menebak atau menormalkannya sendiri. Biarkan validasi alat yang menilai, lalu ikuti `saran` bila alat menolaknya."""
 
 
 CARI_DOKUMEN_DECLARATION = types.FunctionDeclaration(
@@ -399,10 +400,16 @@ async def run_agent_async(
                 citations_valid, citation_issues = validate_citations(final_answer, retrieved_chunks)
 
             if not citations_valid:
+                sitasi_sah = sorted({
+                    f"[{c.get('doc_id')}, {c.get('bab')}]" for c in retrieved_chunks
+                })
                 fix_prompt = (
                     "Perbaiki sitasi pada jawabanmu. Masalah ditemukan:\n- "
                     + "\n- ".join(citation_issues)
-                    + "\nGunakan hanya sitasi [doc_id, bab] dari potongan yang benar-benar diambil."
+                    + "\nSitasi yang sah (salin persis, tanpa disingkat):\n- "
+                    + ("\n- ".join(sitasi_sah) if sitasi_sah else "(tidak ada potongan diambil)")
+                    + "\nTulis ulang jawaban lengkap yang sama dengan sitasi di atas. "
+                    "Keluarkan hanya isi jawaban, tanpa kalimat pengantar atau penjelasan perbaikan."
                 )
                 contents.append(
                     types.Content(role="user", parts=[types.Part.from_text(text=fix_prompt)])
