@@ -7,7 +7,7 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Dikelola dengan uv](https://img.shields.io/badge/dependency%20manager-uv-6C5CE7?style=for-the-badge)](https://docs.astral.sh/uv/)
 [![Lisensi MIT](https://img.shields.io/badge/lisensi-MIT-green.svg?style=for-the-badge)](LICENSE)
-[![Versi](https://img.shields.io/badge/versi-v0.3--milestone3-blue?style=for-the-badge)](#rencana-pengembangan-roadmap)
+[![Versi](https://img.shields.io/badge/versi-v0.4--milestone4-blue?style=for-the-badge)](#rencana-pengembangan-roadmap)
 [![Status Proyek](https://img.shields.io/badge/status-on%20progress-yellow?style=for-the-badge)](#rencana-pengembangan-roadmap)
 
 </div>
