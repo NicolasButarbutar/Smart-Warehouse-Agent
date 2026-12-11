@@ -338,3 +338,117 @@ def test_agen_memakai_semua_alat_mcp_lewat_stdio(tmp_path: Path):
     assert set(dideklarasikan) == {"cari_dokumen", *nama} and len(dideklarasikan) == 10
     assert res.stopped_reason == "final_answer" and res.tools_used == nama
     assert [s.observation["ok"] for s in res.trace] == [True] * len(nama)
+
+
+# --- Batas koreksi diri & penanganan sitasi pasca-perbaikan ------------------
+
+def test_sitasi_palsu_tetap_tidak_valid_diganti_refusal():
+    res = _tanya([
+        _panggil_rag(kueri="suhu rantai dingin"),
+        LLMResponse(text="Suhu wajib 2-8 derajat Celsius [KEB-99, Bab 9]."),
+        LLMResponse(text="Suhu tetap 2-8 derajat Celsius [KEB-99, Bab 9]."),
+    ])
+    assert res.answer == agent_core.REFUSAL_SENTENCE
+    assert res.citations_valid is False
+    assert res.citation_issues
+    penutup = res.trace[-1].observation
+    assert penutup["tindakan_sitasi"] == "ganti_refusal"
+    assert "[KEB-99, Bab 9]" in penutup["sitasi_tidak_valid"]
+    assert penutup["alasan"]
+
+
+def test_kurang_sitasi_setelah_perbaikan_ditambah_peringatan():
+    res = _tanya([
+        _panggil_rag(kueri="suhu rantai dingin"),
+        LLMResponse(text="Suhu ruang pendingin wajib 2-8 derajat Celsius."),
+        LLMResponse(text="Suhu ruang pendingin wajib 2-8 derajat Celsius."),
+    ])
+    assert res.answer.startswith("Suhu ruang pendingin wajib 2-8 derajat Celsius.")
+    assert agent_core.CITATION_WARNING in res.answer
+    assert res.citations_valid is False
+    penutup = res.trace[-1].observation
+    assert penutup["tindakan_sitasi"] == "tambah_peringatan"
+    assert penutup["alasan"]
+
+
+def test_batas_perumusan_ulang_cari_dokumen():
+    dipanggil = []
+
+    def rag_hitung(kueri: str, **_kwargs: Any) -> Dict[str, Any]:
+        dipanggil.append(kueri)
+        return _fake_rag(kueri)
+
+    res = _tanya(
+        [
+            _panggil_rag(kueri="istilah samar 1"),
+            _panggil_rag(kueri="istilah samar 2"),
+            _panggil_rag(kueri="istilah samar 3"),
+            _panggil_rag(kueri="istilah samar 4"),
+            LLMResponse(text=agent_core.REFUSAL_SENTENCE),
+        ],
+        rag_fn=rag_hitung,
+    )
+    assert dipanggil == ["istilah samar 1", "istilah samar 2", "istilah samar 3"]
+    obs = res.trace[3].observation
+    assert set(obs) == KUNCI_GALAT
+    assert obs["ok"] is False and obs["kode"] == "BATAS_PERUMUSAN_ULANG"
+    assert res.answer == agent_core.REFUSAL_SENTENCE
+
+
+def test_batas_perumusan_ulang_maks_2x_per_sesi_meski_sempat_berhasil():
+    dipanggil = []
+
+    def rag_hitung(kueri: str, **_kwargs: Any) -> Dict[str, Any]:
+        dipanggil.append(kueri)
+        return _fake_rag(kueri)
+
+    res = _tanya(
+        [
+            _panggil_rag(kueri="istilah samar 1"),
+            _panggil_rag(kueri="suhu rantai dingin"),
+            _panggil_rag(kueri="istilah samar 2"),
+            _panggil_rag(kueri="istilah samar 3"),
+            _panggil_rag(kueri="istilah samar 4"),
+            LLMResponse(text=agent_core.REFUSAL_SENTENCE),
+        ],
+        rag_fn=rag_hitung,
+    )
+    assert len(dipanggil) == 4
+    obs = res.trace[4].observation
+    assert obs["ok"] is False and obs["kode"] == "BATAS_PERUMUSAN_ULANG"
+
+
+def test_batas_coba_ulang_alat_mcp():
+    mcp = FastMCP("test-retry")
+    terpanggil = []
+
+    @mcp.tool()
+    def cek_stok(sku: str) -> Dict[str, Any]:
+        terpanggil.append(sku)
+        if sku.startswith("INVALID"):
+            return {"ok": False, "kode": "FORMAT_SALAH", "pesan": "Salah", "saran": "Pakai SKU-001"}
+        return {"ok": True, "sku": sku, "stok": 10}
+
+    res = _tanya(
+        [
+            LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={"sku": "INVALID1"})]),
+            LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={"sku": "INVALID2"})]),
+            LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={"sku": "SKU-001"})]),
+            LLMResponse(text="Maaf, cek stok gagal."),
+        ],
+        mcp_target=mcp,
+    )
+    assert terpanggil == ["INVALID1", "INVALID2"]
+    obs = res.trace[2].observation
+    assert set(obs) == KUNCI_GALAT
+    assert obs["ok"] is False and obs["kode"] == "BATAS_COBA_ULANG"
+
+
+def test_coba_ulang_mcp_berhasil_tetap_izinkan_panggilan_berikutnya():
+    res = _tanya([
+        LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={"sku": "INVALID"})]),
+        LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={"sku": "SKU-001"})]),
+        LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={"sku": "SKU-002"})]),
+        LLMResponse(text="Stok SKU-001 dan SKU-002 masing-masing 42."),
+    ])
+    assert [s.observation["ok"] for s in res.trace] == [False, True, True]

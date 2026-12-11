@@ -32,6 +32,10 @@ REFUSAL_SENTENCE = (
     "maupun data operasional gudang yang tersedia."
 )
 
+CITATION_WARNING = (
+    "Catatan: Sebagian pernyataan dalam jawaban ini belum disertai sitasi sumber dokumen."
+)
+
 DEFAULT_MCP_SERVER_PATH = Path(__file__).resolve().parent / "mcp_server.py"
 
 CITATION_PATTERN = re.compile(r"\[([A-Za-z0-9_-]+)\s*,\s*([^\]]+)\]")
@@ -169,22 +173,33 @@ def _normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text.strip()).lower()
 
 
+def _find_unretrieved_citations(
+    answer: str,
+    retrieved_chunks: List[Dict[str, Any]],
+) -> List[str]:
+    """Mengembalikan sitasi [doc_id, bab] pada jawaban yang tidak pernah diambil di sesi ini."""
+    valid_pairs = {
+        (_normalize(str(c.get("doc_id", ""))), _normalize(str(c.get("bab", ""))))
+        for c in retrieved_chunks
+    }
+    unretrieved: List[str] = []
+    for doc_id, bab in CITATION_PATTERN.findall(answer):
+        if (_normalize(doc_id), _normalize(bab)) not in valid_pairs:
+            unretrieved.append(f"[{doc_id}, {bab}]")
+    return unretrieved
+
+
 def validate_citations(
     answer: str,
     retrieved_chunks: List[Dict[str, Any]],
 ) -> Tuple[bool, List[str]]:
     """Memvalidasi bahwa semua sitasi [doc_id, bab] berasal dari potongan yang diambil."""
-    issues: List[str] = []
-    valid_pairs = {
-        (_normalize(str(c.get("doc_id", ""))), _normalize(str(c.get("bab", ""))))
-        for c in retrieved_chunks
-    }
-    found = CITATION_PATTERN.findall(answer)
-    for doc_id, bab in found:
-        pair = (_normalize(doc_id), _normalize(bab))
-        if pair not in valid_pairs:
-            issues.append(f"Sitasi tidak ditemukan di potongan sesi ini: [{doc_id}, {bab}]")
+    issues = [
+        f"Sitasi tidak ditemukan di potongan sesi ini: {sitasi}"
+        for sitasi in _find_unretrieved_citations(answer, retrieved_chunks)
+    ]
 
+    found = CITATION_PATTERN.findall(answer)
     is_refusal = REFUSAL_SENTENCE.lower() in answer.lower()
     if retrieved_chunks and not found and not is_refusal:
         issues.append("Jawaban menggunakan konteks dokumen tanpa menyertakan sitasi [doc_id, bab].")
@@ -249,6 +264,10 @@ async def run_agent_async(
     tools_used: List[str] = []
     seen_calls: Set[Tuple[str, str]] = set()
     retrieved_chunks: List[Dict[str, Any]] = []
+    reformulations_used = 0
+    rag_below_threshold_pending = False
+    mcp_retries_used: Dict[str, int] = {}
+    mcp_retry_pending: Dict[str, bool] = {}
     stopped_reason = "final_answer"
     final_answer = ""
 
@@ -300,14 +319,41 @@ async def run_agent_async(
                             "sudah pernah dijalankan.",
                             "Pakai hasil sebelumnya, ubah argumen, atau susun jawaban akhir.",
                         )
-                    else:
-                        seen_calls.add(call_sig)
-                        if call.name not in tools_used:
-                            tools_used.append(call.name)
-                        if call.name == "cari_dokumen":
-                            obs = _jalankan_cari_dokumen(rag_fn, call.args)
-                            retrieved_chunks.extend(obs.get("potongan", []))
+                    elif call.name == "cari_dokumen":
+                        if rag_below_threshold_pending and reformulations_used >= MAX_REFORMULATIONS:
+                            obs = galat(
+                                "BATAS_PERUMUSAN_ULANG",
+                                f"Batas perumusan ulang kueri cari_dokumen ({MAX_REFORMULATIONS}x per sesi) "
+                                "telah tercapai.",
+                                "Gunakan potongan yang sudah diambil atau jawab dengan penolakan aman.",
+                            )
                         else:
+                            seen_calls.add(call_sig)
+                            if call.name not in tools_used:
+                                tools_used.append(call.name)
+                            if rag_below_threshold_pending:
+                                reformulations_used += 1
+                            obs = _jalankan_cari_dokumen(rag_fn, call.args)
+                            if "di_bawah_ambang" in obs:
+                                rag_below_threshold_pending = bool(obs["di_bawah_ambang"])
+                            retrieved_chunks.extend(obs.get("potongan", []))
+                    else:
+                        if mcp_retry_pending.get(call.name) and (
+                            mcp_retries_used.get(call.name, 0) >= MAX_TOOL_RETRIES
+                        ):
+                            obs = galat(
+                                "BATAS_COBA_ULANG",
+                                f"Batas coba ulang alat {call.name} ({MAX_TOOL_RETRIES}x) setelah "
+                                "kegagalan telah tercapai.",
+                                "Jangan ulangi panggilan alat ini; gunakan data yang ada atau "
+                                "sampaikan keterbatasan kepada pengguna.",
+                            )
+                        else:
+                            seen_calls.add(call_sig)
+                            if call.name not in tools_used:
+                                tools_used.append(call.name)
+                            if mcp_retry_pending.get(call.name):
+                                mcp_retries_used[call.name] = mcp_retries_used.get(call.name, 0) + 1
                             try:
                                 raw_res = await mcp_client.call_tool(
                                     call.name, call.args, raise_on_error=False
@@ -320,6 +366,9 @@ async def run_agent_async(
                                     f"Alat {call.name} gagal dipanggil ({type(exc).__name__}).",
                                     "Jangan ulangi panggilan yang sama; sampaikan kegagalan ini.",
                                 )
+                            mcp_retry_pending[call.name] = (
+                                isinstance(obs, dict) and obs.get("ok") is False
+                            )
 
                     trace.append(
                         TraceStep(
@@ -359,7 +408,7 @@ async def run_agent_async(
                 )
                 fix_resp, kegagalan = _minta_llm(llm, contents, gemini_tools, system_prompt)
                 if kegagalan:
-                    catat_galat(kegagalan, "Perbaikan sitasi gagal; jawaban awal dipertahankan.")
+                    catat_galat(kegagalan, "Perbaikan sitasi gagal; menerapkan penanganan pasca-validasi.")
                 elif (fix_resp.text or "").strip():
                     final_answer = fix_resp.text.strip()
                     trace.append(
@@ -373,6 +422,44 @@ async def run_agent_async(
                     citations_valid, citation_issues = validate_citations(
                         final_answer, retrieved_chunks
                     )
+
+                if not citations_valid:
+                    unretrieved = _find_unretrieved_citations(final_answer, retrieved_chunks)
+                    alasan = "; ".join(citation_issues)
+                    if unretrieved:
+                        final_answer = REFUSAL_SENTENCE
+                        trace.append(
+                            TraceStep(
+                                step=len(trace) + 1,
+                                thought=(
+                                    "Sitasi tetap merujuk dokumen/bab yang tidak pernah diambil "
+                                    "setelah 1x perbaikan; jawaban diganti dengan REFUSAL_SENTENCE."
+                                ),
+                                action=None,
+                                observation={
+                                    "tindakan_sitasi": "ganti_refusal",
+                                    "sitasi_tidak_valid": unretrieved,
+                                    "alasan": alasan,
+                                },
+                            )
+                        )
+                    else:
+                        if CITATION_WARNING not in final_answer:
+                            final_answer = f"{final_answer}\n\n{CITATION_WARNING}"
+                        trace.append(
+                            TraceStep(
+                                step=len(trace) + 1,
+                                thought=(
+                                    "Jawaban masih kekurangan sitasi setelah 1x perbaikan; "
+                                    "jawaban dipertahankan dengan peringatan singkat."
+                                ),
+                                action=None,
+                                observation={
+                                    "tindakan_sitasi": "tambah_peringatan",
+                                    "alasan": alasan,
+                                },
+                            )
+                        )
     except Exception as exc:
         log.exception("Sesi server alat gagal")
         catat_galat(galat("GALAT_MCP", f"Server alat gudang gagal ({type(exc).__name__}).",
