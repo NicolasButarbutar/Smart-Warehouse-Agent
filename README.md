@@ -476,11 +476,11 @@ Daftar di atas adalah kemungkinan arah pengembangan, bukan klaim bahwa fitur ter
 
 ## Anggota Tim
 
-| Nama | NIM | Peran M1 | Peran M2 | Peran M3 |
-| --- | --- | --- | --- | --- |
-| Nicolas J Grace Butarbutar | 12S24038 | Search Algorithm Engineer & Repository Maintainer | CSP Solver Developer (AC-3, Backtracking MRV+LCV, Forward Checking) & Repository Maintainer | Pipeline Engineer & Repository Maintainer (Modul embedding, ChromaDB, retriever, CLI, rilis) |
-| Indah Triyuni Siahaan | 12S24052 | Business Analyst & Requirements / Problem Framing | CSP Domain Modeler (Pemodelan Matematis Formal: variabel, domain, batasan C1–C4) & Business Rules Analyst | Corpus & Domain Analyst (Korpus dokumen enterprise, verifikasi proses bisnis, penyusunan kueri uji) |
-| Swasti Maristella Sihombing | 12S24030 | PEAS, Testing & System Documentation Specialist | Testing Specialist (Unit Tests, Edge Cases, Sensitivity Analysis) & System Documentation | Evaluation & Documentation Specialist (Benchmark temu balik, pengujian, analisis hasil, laporan teknis) |
+| Nama | NIM | Peran M1 | Peran M2 | Peran M3 | Peran M4 |
+| --- | --- | --- | --- | --- | --- |
+| Nicolas J Grace Butarbutar | 12S24038 | Search Algorithm Engineer & Repository Maintainer | CSP Solver Developer (AC-3, Backtracking MRV+LCV, Forward Checking) & Repository Maintainer | Pipeline Engineer & Repository Maintainer (Modul embedding, ChromaDB, retriever, CLI, rilis) | Agent Core Engineer (Loop ReAct `agent_core.py`, integrasi Gemini dan adaptor RAG, perekaman thought trace dan transkrip) |
+| Indah Triyuni Siahaan | 12S24052 | Business Analyst & Requirements / Problem Framing | CSP Domain Modeler (Pemodelan Matematis Formal: variabel, domain, batasan C1–C4) & Business Rules Analyst | Corpus & Domain Analyst (Korpus dokumen enterprise, verifikasi proses bisnis, penyusunan kueri uji) | Scenario Testing & Evaluation (Skenario uji agen S1–S7, pemeriksaan transkrip dan perilaku agen) |
+| Swasti Maristella Sihombing | 12S24030 | PEAS, Testing & System Documentation Specialist | Testing Specialist (Unit Tests, Edge Cases, Sensitivity Analysis) & System Documentation | Evaluation & Documentation Specialist (Benchmark temu balik, pengujian, analisis hasil, laporan teknis) | Environment, MCP Server, Testing & Release (Setup lingkungan, basis data SQLite, server FastMCP 9 alat dengan validasi dan galat terstruktur, pengujian skenario, README dan rilis v0.4) |
 
 ## Lisensi
 
