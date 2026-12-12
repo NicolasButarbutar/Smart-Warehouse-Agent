@@ -27,13 +27,13 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY
+from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import cm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import (Image, KeepTogether, PageBreak, Paragraph, Preformatted, SimpleDocTemplate,
+from reportlab.platypus import (CondPageBreak, Image, KeepTogether, PageBreak, Paragraph, Preformatted, SimpleDocTemplate,
                                 Spacer, Table, TableStyle)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,10 +79,12 @@ def register_fonts() -> tuple:
 FONT, BOLD, MONO = register_fonts()
 BODY = ParagraphStyle("body", fontName=FONT, fontSize=11, leading=15.5, alignment=TA_JUSTIFY, spaceAfter=7)
 BULLET = ParagraphStyle("bullet", parent=BODY, leftIndent=16, bulletIndent=5, spaceAfter=4)
-H1 = ParagraphStyle("h1", fontName=BOLD, fontSize=14, leading=18, spaceBefore=12, spaceAfter=7, textColor=HEADER, keepWithNext=1)
-H2 = ParagraphStyle("h2", fontName=BOLD, fontSize=11.5, leading=15, spaceBefore=8, spaceAfter=4, textColor=HEADER, keepWithNext=1)
+BODYL = ParagraphStyle("bodyl", parent=BODY, alignment=TA_LEFT)
+BULLETL = ParagraphStyle("bulletl", parent=BULLET, alignment=TA_LEFT)
+H1 = ParagraphStyle("h1", fontName=BOLD, fontSize=14, leading=18, spaceBefore=12, spaceAfter=7, textColor=HEADER)
+H2 = ParagraphStyle("h2", fontName=BOLD, fontSize=11.5, leading=15, spaceBefore=8, spaceAfter=4, textColor=HEADER)
 CAP = ParagraphStyle("cap", fontName=FONT, fontSize=9.5, leading=12, alignment=TA_CENTER, textColor=colors.HexColor(MUTED), spaceBefore=3, spaceAfter=9)
-TCAP = ParagraphStyle("tcap", parent=CAP, spaceBefore=6, spaceAfter=3, keepWithNext=1)
+TCAP = ParagraphStyle("tcap", parent=CAP, spaceBefore=6, spaceAfter=3)
 CELL = ParagraphStyle("cell", fontName=FONT, fontSize=9.2, leading=11.5)
 CELLH = ParagraphStyle("cellh", parent=CELL, fontName=BOLD, textColor=colors.white)
 CODE = ParagraphStyle("code", fontName=MONO, fontSize=8.2, leading=10.4, backColor=colors.HexColor("#f3f3f1"), borderPadding=6, spaceBefore=5, spaceAfter=10, leftIndent=6)
@@ -92,6 +94,12 @@ CENTER = ParagraphStyle("center", fontName=FONT, fontSize=11.5, leading=16, alig
 def k(teks: str) -> str:
     """Penanda kode (nama berkas, alat, parameter) di dalam paragraf."""
     return f'<font name="{MONO}" size="9.6">{escape(str(teks))}</font>'
+
+
+def mono_panjang(teks: str) -> int:
+    """Jumlah karakter monospace pada sebuah paragraf."""
+    potongan = re.findall(r'<font name="' + re.escape(MONO) + r'"[^>]*>(.*?)</font>', teks)
+    return sum(len(re.sub(r"<[^>]+>", "", x)) for x in potongan)
 
 
 def angka(x: float, desimal: int = 3) -> str:
@@ -109,16 +117,23 @@ class Report:
         self.story: list = []
 
     def p(self, text: str, style=BODY) -> None:
+        # Paragraf yang memuat banyak teks monospace (nama tes, kode galat, berkas) dibuat rata kiri
+        # agar spasi antarkata tidak melebar.
+        if style is BODY and mono_panjang(text) >= 18:
+            style = BODYL
         self.story.append(Paragraph(text, style))
 
     def bullets(self, items) -> None:
         for item in items:
-            self.story.append(Paragraph(item, BULLET, bulletText="•"))
+            self.story.append(Paragraph(item, BULLETL if mono_panjang(item) >= 18 else BULLET, bulletText="•"))
 
     def h1(self, text: str) -> None:
+        # Bab baru tidak wajib di halaman baru, kecuali sisa halaman terlalu sedikit.
+        self.story.append(CondPageBreak(5.5 * cm))
         self.p(text, H1)
 
     def h2(self, text: str) -> None:
+        self.story.append(CondPageBreak(3.2 * cm))
         self.p(text, H2)
 
     def table(self, caption: str, rows: list, widths: list, fontsize: float | None = None) -> None:
@@ -134,6 +149,8 @@ class Report:
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f6f6f4")]),
             ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
         ]))
+        # Keterangan tabel tidak ditinggal sendirian di dasar halaman; tabel panjang boleh terpotong.
+        self.story.append(CondPageBreak(4.2 * cm))
         self.story.append(Paragraph(caption, TCAP))
         self.story.append(table)
         self.story.append(Spacer(1, 9))
@@ -383,6 +400,9 @@ def gambar_thought(path: Path, versi: list) -> None:
     for i, (label, data) in enumerate(versi):
         a2.bar([j + (i - 1) * lebar for j in range(len(CODES))], [data[c][0] for c in CODES], lebar, color=warna[i],
                label=label.replace(" | ", ", "))
+        for j, c in enumerate(CODES):  # tanda "0" pada skenario yang punya aksi tetapi tanpa thought
+            if data[c][0] == 0 and data[c][1] > 0:
+                a2.text(j + (i - 1) * lebar, 0.05, "0", ha="center", va="bottom", fontsize=6.5, color=warna[i])
     a2.set_xticks(range(len(CODES)), CODES, fontsize=7.5)
     a2.set_ylabel("Aksi bertought", fontsize=7.5, color=MUTED)
     a2.legend(frameon=False, fontsize=6.2, loc="upper left", bbox_to_anchor=(0, 1.22), ncols=1)
@@ -444,14 +464,17 @@ def contoh_json(rep: Report, judul: str, panggilan: str, obs: dict, ringkas_kunc
 
 
 def trace_table(rep: Report, caption: str, tr: dict, kutipan: str) -> None:
-    rows = [["Langkah", "Thought (alasan)", "Aksi", "Observasi"]]
-    for s in tr["trace"]:
-        if s["action"]:
-            rows.append([s["step"], escape(potong(baris_terakhir(s["thought"]), 190)),
-                         escape(ringkas_args(s["action"], s["action_input"])),
-                         escape(potong(ringkas_obs(s["action"], s["observation"]), 230))])
-    rows.append(["Akhir", "(jawaban akhir tanpa panggilan alat)", "-", escape(kutipan)])
-    rep.table(caption, rows, [1.8, 4.1, 4.4, 5.7], fontsize=8.0)
+    """Langkah diberi nomor berurutan; kolom Putaran menunjukkan putaran loop (satu permintaan ke model)."""
+    rows = [["Langkah", "Putaran", "Thought (alasan)", "Aksi", "Observasi"]]
+    n = 0
+    for x in tr["trace"]:
+        if x["action"]:
+            n += 1
+            rows.append([n, x["step"], escape(potong(baris_terakhir(x["thought"]), 190)),
+                         escape(ringkas_args(x["action"], x["action_input"])),
+                         escape(potong(ringkas_obs(x["action"], x["observation"]), 230))])
+    rows.append([n + 1, tr["trace"][-1]["step"], "(jawaban akhir tanpa panggilan alat)", "-", escape(kutipan)])
+    rep.table(caption, rows, [1.7, 1.6, 3.7, 4.2, 4.8], fontsize=8.0)
 
 
 def build(rep: Report, args) -> None:
@@ -485,7 +508,7 @@ def build(rep: Report, args) -> None:
     rep.h2("1.1 Posisi Milestone 4 dalam Proyek")
     rep.p("Pada Milestone 1, Smart Warehouse Agent untuk studi kasus Gudang Nusantara Logistik menentukan lokasi dan rute barang dengan UCS dan A*. Milestone 2 menambahkan penjadwalan shift staf dengan CSP. Milestone 3 membangun basis pengetahuan dari 18 dokumen SOP, kebijakan, manual, dan regulasi yang dapat dicari secara semantik dengan ChromaDB. Ketiga modul itu bekerja sendiri-sendiri: pengguna harus memanggil masing-masing dan menafsirkan hasilnya.")
     rep.p("Milestone 4 menghubungkan ketiganya melalui agen berbasis model bahasa besar (LLM). Agen menerima pertanyaan dalam bahasa alami, memutuskan alat yang perlu dipakai, membaca hasilnya, lalu menyusun jawaban. Data operasional seperti stok, rute, dan jadwal diambil dari alat gudang yang diakses melalui Model Context Protocol (MCP), sedangkan aturan perusahaan diambil dari dokumen melalui Retrieval-Augmented Generation (RAG) (Lewis dkk., 2020) dengan sitasi sumber. Pola kerja agen mengikuti ReAct (Yao dkk., 2023), yaitu bernalar, bertindak dengan alat, mengamati hasil, lalu mengulang.")
-    rep.p(f"Laporan M3 mencatat satu kelemahan yang menjadi masukan bagi M4: satu ambang cosine tidak dapat menolak kueri di luar domain yang topiknya dekat dengan korpus. Pada kueri test M3, hanya {dekat['ditolak']} dari {dekat['n']} kueri OOD dekat yang ditolak, dan {persen(ood['false_reject_rate'])} kueri domain ditolak keliru. Karena itu M4 tidak menyerahkan keputusan menolak kepada ambang saja (Bab 5).")
+    rep.p(f"Laporan M3 mencatat satu kelemahan yang menjadi masukan bagi M4: satu ambang cosine tidak dapat menolak kueri di luar domain yang topiknya dekat dengan korpus. Pada kueri test M3, hanya {dekat['ditolak']} dari {dekat['n']} kueri OOD dekat yang ditolak, dan {persen(ood['false_reject_rate'])} kueri domain ditolak keliru. Karena itu, M4 tidak menyerahkan keputusan menolak kepada ambang saja (Bab 5).")
     rep.h2("1.2 Tujuan")
     rep.bullets([
         "Membangun agen ReAct yang memilih dan mengurutkan alat secara bertahap serta merekam thought, aksi, dan observasi pada setiap langkah.",
@@ -568,10 +591,10 @@ def build(rep: Report, args) -> None:
         ["ALAT_TIDAK_DIKENAL / KESALAHAN_INTERNAL", "Nama alat tidak terdaftar, atau kegagalan tak terduga", "Pakai alat yang terdaftar; jangan ulangi panggilan yang sama."],
     ], [4.6, 5.8, 5.6], fontsize=8.2)
     rep.h2("3.4 Saran ID Terdekat")
-    rep.p("Kesalahan ketik pada ID rak dan SKU ditangani oleh fungsi " + k("id_terdekat") + ". Kesalahan yang polanya jelas, yaitu huruf O sebagai pengganti angka 0, nol di depan yang hilang, dan huruf kecil, diperbaiki langsung dengan aturan pola. Sisanya dicocokkan dengan kemiripan teks (" + k("difflib") + ", ambang kemiripan 0,6, maksimal tiga kandidat). Contoh " + k("RO5") + " menjadi " + k("R05") + " ditunjukkan pada Bagian 3.7 dan pada skenario S5 (Bab 7).")
+    rep.p("Kesalahan ketik pada ID rak dan SKU ditangani oleh fungsi " + k("id_terdekat") + ". Kesalahan dengan pola yang jelas diperbaiki langsung dengan aturan pola, yaitu huruf O yang menggantikan angka 0, nol di depan yang hilang, dan huruf kecil. Sisanya dicocokkan dengan kemiripan teks (" + k("difflib") + ", ambang kemiripan 0,6, maksimal tiga kandidat). Contoh " + k("RO5") + " menjadi " + k("R05") + " ditunjukkan pada Bagian 3.7 dan pada skenario S5 (Bab 7).")
     rep.h2("3.5 Pra-cek Kapasitas dan Batas Waktu Solver")
-    rep.p(f"Solver M2 pada kasus yang tidak layak karena jam kerja dapat berjalan sangat lama. Karena itu {k('buat_jadwal_shift')} memeriksa dua syarat perlu sebelum memanggil solver. Pertama, setiap hari harus tersedia staf berbeda minimal sebanyak jumlah shift dikali {k('slot_per_shift')}. Kedua, jumlah penugasan yang dibutuhkan tidak boleh melebihi kapasitas gabungan staf menurut {k('maks_jam')}. Kasus yang gagal pada pra-cek langsung dijawab {k('TIDAK_LAYAK')} beserta pesan yang menyebut angkanya.")
-    rep.p(f"Untuk kasus yang lolos pra-cek, pencarian dibatasi {angka(mcp_server.BATAS_WAKTU_SOLVER, 0)} detik. Batas ini disisipkan pada pemeriksaan konsistensi milik objek CSP yang sedang dipakai, sehingga modul solver M2 tidak diubah. Bila waktu habis, alat mengembalikan {k('WAKTU_HABIS')} dan menegaskan bahwa hal itu bukan bukti jadwal mustahil. Hal ini memang terjadi pada jadwal yang sebenarnya layak, misalnya 5 hari dengan 2 slot dan batas 32 jam, karena urutan nilai yang dicoba solver M2 kurang menguntungkan. Keterbatasan ini kami catat pada Bab 11.")
+    rep.p(f"Solver M2 pada kasus yang tidak layak karena jam kerja dapat berjalan sangat lama. Karena itu, {k('buat_jadwal_shift')} memeriksa dua syarat perlu sebelum memanggil solver. Pertama, setiap hari harus tersedia staf berbeda minimal sebanyak jumlah shift dikali {k('slot_per_shift')}. Kedua, jumlah penugasan yang dibutuhkan tidak boleh melebihi kapasitas gabungan staf menurut {k('maks_jam')}. Kasus yang gagal pada pra-cek langsung dijawab {k('TIDAK_LAYAK')} beserta pesan yang menyebut angkanya.")
+    rep.p(f"Untuk kasus yang lolos pra-cek, pencarian dibatasi {angka(mcp_server.BATAS_WAKTU_SOLVER, 0)} detik. Batas ini disisipkan pada pemeriksaan konsistensi milik objek CSP yang sedang dipakai, sehingga modul solver M2 tidak diubah. Bila waktu habis, alat mengembalikan {k('WAKTU_HABIS')} dan menegaskan bahwa hal itu bukan bukti jadwal mustahil. Hal ini terjadi pada jadwal yang sebenarnya layak, misalnya 5 hari dengan 2 slot dan batas 32 jam, karena urutan nilai yang dicoba solver M2 kurang menguntungkan. Keterbatasan ini kami catat pada Bab 11.")
     rep.h2("3.6 Koneksi Hanya-Baca")
     rep.p("Seluruh akses basis data oleh alat melewati fungsi " + k("kueri") + " yang membuka koneksi " + k("mode=ro") + ". Koneksi itu tidak membuat berkas baru bila basis data belum ada (" + k("test_koneksi_baca_tidak_membuat_berkas_baru") + "), sehingga alat tidak dapat mengubah stok, pesanan, atau data staf. Pembangunan ulang basis data hanya dilakukan oleh " + k("warehouse_db.py") + " secara terpisah.")
     rep.h2("3.7 Contoh Pemanggilan")
@@ -590,7 +613,7 @@ def build(rep: Report, args) -> None:
     # ------------------------------------------------------------------ 4
     rep.h1("4. Loop ReAct")
     rep.h2("4.1 Alur Satu Putaran")
-    rep.p(f"Satu putaran dimulai ketika agen mengirim seluruh percakapan sejauh ini, daftar alat, dan prompt sistem ke Gemini. Pemanggilan fungsi otomatis oleh SDK dimatikan, sehingga agen sendiri yang menjalankan setiap alat dan dapat mengawasinya. Bila model mengembalikan satu atau lebih panggilan alat, agen menjalankannya satu per satu, mencatat langkah ke transkrip, dan mengirim observasi kembali ke model. Bila model mengembalikan teks tanpa panggilan alat, teks itu menjadi jawaban akhir dan diperiksa sitasinya. Siklus berhenti paling lama setelah {k('MAX_STEPS')} = {agent_core.MAX_STEPS} putaran dengan alasan berhenti {k('MAX_STEPS')}.")
+    rep.p(f"Satu putaran dimulai ketika agen mengirim seluruh percakapan sejauh ini, daftar alat, dan prompt sistem ke Gemini. Pemanggilan fungsi otomatis oleh SDK dimatikan, sehingga agen sendiri yang menjalankan setiap alat dan dapat mengawasinya. Bila model mengembalikan satu atau lebih panggilan alat, agen menjalankannya satu per satu, mencatat langkah ke transkrip, dan mengirim observasi kembali ke model. Bila model mengembalikan teks tanpa panggilan alat, teks itu menjadi jawaban akhir dan diperiksa sitasinya. Siklus berhenti paling lama setelah {agent_core.MAX_STEPS} putaran ({k('MAX_STEPS')}), dengan alasan berhenti {k('MAX_STEPS')}.")
     loop = rep.workdir / "loop.png"
     gambar_loop(loop)
     rep.figure(loop, 16, "Gambar 4.1 Alur satu sesi agen ReAct, dari pertanyaan sampai transkrip")
@@ -608,12 +631,18 @@ def build(rep: Report, args) -> None:
         ["Panggilan alat bocor sebagai teks (klien Gemini)", llm_client.BATAS_ULANG_PANGGILAN_BOCOR, f"Permintaan diulang dengan suhu {angka(llm_client.SUHU_ULANG, 1)}; setelah itu hasil apa adanya dipakai."],
         ["Coba ulang batas laju API (skrip skenario)", run_scenarios.BATAS_ULANG_API, f"Jeda {angka(run_scenarios.JEDA_AWAL_ULANG, 0)} detik, berlipat dua tiap percobaan; setelah itu sesi gagal dan skrip berhenti."],
     ], [5.8, 2.6, 7.6], fontsize=8.4)
-    rep.p("Galat yang berasal dari agen sendiri memakai bentuk yang sama dengan galat MCP, yaitu " + k("{ok, kode, pesan, saran}") + ". Kode-kode itu adalah PANGGILAN_DUPLIKAT, BATAS_PERUMUSAN_ULANG, BATAS_COBA_ULANG, ARGUMEN_KURANG, ARGUMEN_TIDAK_DIKENAL, TIPE_SALAH, NILAI_TIDAK_VALID, BASIS_PENGETAHUAN_BELUM_SIAP, dan KESALAHAN_INTERNAL untuk alat cari_dokumen, serta GALAT_LLM dan GALAT_MCP bila model atau server tidak dapat dihubungi. Kegagalan seperti itu tetap menghasilkan transkrip dan jawaban yang jujur, bukan exception.")
+    rep.p("Galat yang berasal dari agen sendiri memakai bentuk yang sama dengan galat MCP, yaitu " + k("{ok, kode, pesan, saran}") + ". Kodenya terbagi menurut sumbernya:")
+    rep.bullets([
+        "<b>Penjaga loop:</b> " + ", ".join(k(x) for x in ("PANGGILAN_DUPLIKAT", "BATAS_PERUMUSAN_ULANG", "BATAS_COBA_ULANG")) + ".",
+        "<b>Alat cari_dokumen:</b> " + ", ".join(k(x) for x in ("ARGUMEN_KURANG", "ARGUMEN_TIDAK_DIKENAL", "TIPE_SALAH", "NILAI_TIDAK_VALID", "BASIS_PENGETAHUAN_BELUM_SIAP", "KESALAHAN_INTERNAL")) + ".",
+        "<b>Sesi:</b> " + k("GALAT_LLM") + " dan " + k("GALAT_MCP") + " bila model atau server alat tidak dapat dihubungi.",
+    ])
+    rep.p("Kegagalan seperti itu tetap menghasilkan transkrip dan jawaban yang jujur, bukan exception.")
     rep.h2("4.3 Argumen Wajib alasan untuk Thought Trace")
-    rep.p(f"Pada percobaan awal dengan {k('gemini-3.5-flash-lite')}, aturan prompt yang meminta model menulis satu kalimat alasan sebelum setiap alat tidak diikuti: model memanggil alat tanpa teks pendamping dan tidak mengirim ringkasan penalaran bawaan, sehingga thought pada transkrip kosong (Bab 9). Kami karena itu menyisipkan parameter wajib {k('alasan')} ke skema setiap alat, yaitu {k('cari_dokumen')} dan kesembilan alat MCP, sebagai properti pertama dan elemen pertama {k('required')}. Dengan cara ini alasan menjadi bagian dari panggilan fungsi itu sendiri, bukan permintaan yang dapat diabaikan model.")
-    rep.p(f"Saat model memanggil alat, agen mengambil {k('alasan')} dari argumen, mencatatnya sebagai thought pada langkah itu (digabung dengan ringkasan penalaran bawaan dan teks pendamping bila ada), lalu membuangnya sebelum memanggil {k('cari_dokumen')} atau server MCP. Karena itu validasi argumen server tidak pernah melihat {k('alasan')}, dan kunci deteksi panggilan duplikat memakai argumen tanpa {k('alasan')}. Bila model lupa mengisinya, alat tetap dijalankan dan thought dicatat kosong; agen tidak gagal. Alat yang kebetulan memiliki parameter bernama {k('alasan')} milik sendiri tidak diubah.")
+    rep.p(f"Pada percobaan awal dengan {k('gemini-3.5-flash-lite')}, aturan prompt yang meminta model menulis satu kalimat alasan sebelum setiap alat tidak diikuti: model memanggil alat tanpa teks pendamping dan tidak mengirim ringkasan penalaran bawaan, sehingga thought pada transkrip kosong (Bab 9). Karena itu, kami menyisipkan parameter wajib {k('alasan')} ke skema setiap alat, yaitu {k('cari_dokumen')} dan kesembilan alat MCP, sebagai properti pertama dan elemen pertama {k('required')}. Dengan cara ini alasan menjadi bagian dari panggilan fungsi itu sendiri, bukan permintaan yang dapat diabaikan model.")
+    rep.p(f"Saat model memanggil alat, agen mengambil {k('alasan')} dari argumen, mencatatnya sebagai thought pada langkah itu (digabung dengan ringkasan penalaran bawaan dan teks pendamping bila ada), lalu membuangnya sebelum memanggil {k('cari_dokumen')} atau server MCP. Karena itu, validasi argumen server tidak pernah melihat {k('alasan')}, dan kunci deteksi panggilan duplikat memakai argumen tanpa {k('alasan')}. Bila model lupa mengisinya, alat tetap dijalankan dan thought dicatat kosong; agen tidak gagal. Alat yang kebetulan memiliki parameter bernama {k('alasan')} milik sendiri tidak diubah.")
     rep.h2("4.4 Pengaman Galat Alat versus Penolakan")
-    rep.p(f"Pada uji awal skenario S7, ketika alat mengembalikan {k('TIDAK_LAYAK')}, model menjawab dengan kalimat penolakan baku seolah-olah informasinya tidak ada. Padahal galat alat berarti argumennya perlu diperbaiki, bukan bahwa pengetahuan tidak tersedia. Kami menanganinya pada dua lapis. Pada prompt, kalimat penolakan hanya diperuntukkan bagi pengetahuan yang tidak didukung dokumen atau pertanyaan di luar domain, dan galat alat harus dijawab dengan membaca {k('pesan')} dan {k('saran')}, mencoba perbaikan terdekat satu kali, lalu menjelaskan apa yang tidak mungkin dan apa yang dilakukan sebagai gantinya. Pada kode, bila jawaban akhir persis sama dengan kalimat penolakan sementara observasi alat terakhir adalah galat alat MCP, agen meminta model merevisi jawabannya satu kali dan mencatat langkah itu di transkrip. Bila jatah coba ulang alat sudah habis, perintah revisi melarang pemanggilan lagi dan meminta penjelasan kendala secara jujur.")
+    rep.p(f"Pada uji awal skenario S7, ketika alat mengembalikan {k('TIDAK_LAYAK')}, model menjawab dengan kalimat penolakan baku seolah-olah informasinya tidak ada. Padahal galat alat berarti argumennya perlu diperbaiki, bukan bahwa pengetahuan tidak tersedia. Kami menanganinya di dua lapis. Pada prompt, kalimat penolakan hanya diperuntukkan bagi pengetahuan yang tidak didukung dokumen atau pertanyaan di luar domain, dan galat alat harus dijawab dengan membaca {k('pesan')} dan {k('saran')}, mencoba perbaikan terdekat satu kali, lalu menjelaskan apa yang tidak mungkin dan apa yang dilakukan sebagai gantinya. Pada kode, bila jawaban akhir persis sama dengan kalimat penolakan sementara observasi alat terakhir adalah galat alat MCP, agen meminta model merevisi jawabannya satu kali dan mencatat langkah itu di transkrip. Bila jatah coba ulang alat sudah habis, perintah revisi melarang pemanggilan lagi dan meminta penjelasan kendala secara jujur.")
     rep.h2("4.5 Prompt Sistem")
     prompt = agent_core.build_system_prompt()
     rep.p(f"Prompt sistem dibangun oleh fungsi {k('build_system_prompt')} dan panjangnya {len(prompt):,} karakter".replace(",", ".") + f". Tanggal acuan sistem adalah {k(agent_core.SYSTEM_REFERENCE_DATE)}, yaitu akhir periode dataset, dipakai untuk pertanyaan waktu relatif seperti status masa simpan.")
@@ -645,10 +674,10 @@ def build(rep: Report, args) -> None:
         ["Kelemahan pada M3", "Mitigasi pada M4", "Bukti"],
         [f"Kueri OOD dekat melewati τ: hanya {dekat['ditolak']} dari {dekat['n']} yang ditolak.", "Model memeriksa keterjawaban potongan sebelum menjawab; penolakan memakai kalimat baku.",
          f"S3 (THR): top_similarity {angka(thr['observation']['top_similarity'])} di atas τ {angka(tau, 4)}, namun agen menolak setelah {len(urutan_alat(final['S3']))} pencarian."],
-        [f"Salah tolak kueri domain {persen(ood['false_reject_rate'])} ({ood['fp']} dari {n_domain}).", "τ tidak dipakai untuk menolak; hanya memicu perumusan ulang (maks. 2×) dan hasil tetap dikembalikan.", "Tes " + k("test_agent_reformulates_when_below_threshold") + " dan " + k("test_batas_perumusan_ulang_cari_dokumen") + "."],
-        ["Jawaban berbasis dokumen belum dapat ditelusuri ke sumbernya.", "Sitasi [doc_id, bab] divalidasi terhadap potongan yang diambil; perbaikan satu kali, lalu penolakan atau peringatan.", "Tes " + k("test_agent_detects_and_fixes_fake_citation") + " dan " + k("test_sitasi_palsu_tetap_tidak_valid_diganti_refusal") + "; sitasi valid pada S1, S2, S4, S7."],
+        [f"Salah tolak kueri domain {persen(ood['false_reject_rate'])} ({ood['fp']} dari {n_domain}).", "τ tidak dipakai untuk menolak; hanya memicu perumusan ulang (maks. 2×) dan hasil tetap dikembalikan.", k("test_agent_reformulates_when_below_threshold") + "<br/>" + k("test_batas_perumusan_ulang_cari_dokumen")],
+        ["Jawaban berbasis dokumen belum dapat ditelusuri ke sumbernya.", "Sitasi [doc_id, bab] divalidasi terhadap potongan yang diambil; perbaikan satu kali, lalu penolakan atau peringatan.", k("test_agent_detects_and_fixes_fake_citation") + "<br/>" + k("test_sitasi_palsu_tetap_tidak_valid_diganti_refusal") + "<br/>Sitasi valid pada S1, S2, S4, S7."],
         ["Hasil pencarian tidak menjamin dukungan isi terhadap klaim.", "Prompt melarang menambah istilah yang tidak ada di potongan.", "Belum sepenuhnya efektif; lihat temuan S4 pada Bagian 9.3."],
-    ], [4.6, 5.6, 5.8], fontsize=8.2)
+    ], [3.6, 4.4, 8.0], fontsize=7.8)
 
     # ------------------------------------------------------------------ 6
     rep.h1("6. Lingkungan dan Model")
@@ -664,16 +693,16 @@ def build(rep: Report, args) -> None:
         ["Model agen (bawaan)", llm_client.DEFAULT_MODEL, "Dapat diganti lewat GEMINI_MODEL atau opsi --model"],
     ], [4.2, 3.6, 8.2], fontsize=8.6)
     rep.h2("6.2 Perubahan Model: dari gemini-2.5-flash ke gemini-3.5-flash")
-    rep.p(f"Rancangan awal M4 memakai {k('gemini-2.5-flash')}. Pada saat uji dengan kunci API yang kami miliki, panggilan ke model itu dibalas galat 404 dengan pesan bahwa model tidak lagi tersedia untuk pengguna baru. Daftar model dari kunci yang sama menunjukkan {k('gemini-3.5-flash')} dan {k('gemini-3.5-flash-lite')} dapat dipanggil, sedangkan {k('gemini-2.5-flash')} dan {k('gemini-2.5-flash-lite')} tidak. Kami karena itu memakai {k('gemini-3.5-flash')} dengan SDK {k('google-genai')} yang sama; perubahan kode hanya pada nama model bawaan, yang kini juga dapat diatur lewat variabel lingkungan {k('GEMINI_MODEL')}. Nama model pada setiap transkrip dicatat di bidang {k('model')}.")
+    rep.p(f"Rancangan awal M4 memakai {k('gemini-2.5-flash')}. Pada saat uji dengan kunci API yang kami miliki, panggilan ke model itu dibalas galat 404 dengan pesan bahwa model tidak lagi tersedia untuk pengguna baru. Daftar model dari kunci yang sama menunjukkan {k('gemini-3.5-flash')} dan {k('gemini-3.5-flash-lite')} dapat dipanggil, sedangkan {k('gemini-2.5-flash')} dan {k('gemini-2.5-flash-lite')} tidak. Karena itu, kami memakai {k('gemini-3.5-flash')} dengan SDK {k('google-genai')} yang sama; perubahan kode hanya pada nama model bawaan, yang kini juga dapat diatur lewat variabel lingkungan {k('GEMINI_MODEL')}. Nama model pada setiap transkrip dicatat di bidang {k('model')}.")
     rep.p(f"Satu perbedaan perilaku yang kami temui pada keluarga model ini adalah panggilan alat yang kadang ditulis sebagai teks biasa (misalnya {k('responsive_call:default_api:buat_jadwal_shift{...}')}) alih-alih function call. {k('GeminiClient')} kini mendeteksi pola itu dan mengulang permintaan paling banyak {llm_client.BATAS_ULANG_PANGGILAN_BOCOR} kali dengan suhu {angka(llm_client.SUHU_ULANG, 1)}.")
     rep.h2("6.3 Kuota Free Tier dan Coba Ulang")
-    rep.p(f"Kunci free tier yang kami pakai membatasi sekitar 20 permintaan generate_content per hari per model; angka ini berasal dari pesan galat 429 yang kami terima dan dapat berubah. Satu putaran loop setara dengan satu permintaan ke model, dan transkrip final S1–S7 memuat {langkah_total} putaran, belum termasuk uji awal, percobaan ulang, dan pengulangan skenario selama pengembangan. Akibatnya batas harian terlampaui beberapa kali dan skenario harus dijalankan bertahap dengan opsi {k('--only')}.")
+    rep.p(f"Kunci free tier yang kami pakai membatasi sekitar 20 permintaan generate_content per hari per model; angka ini berasal dari pesan galat 429 yang kami terima dan dapat berubah. Satu putaran loop setara dengan satu permintaan ke model, dan transkrip final S1–S7 memuat {langkah_total} putaran, belum termasuk uji awal, percobaan ulang, dan pengulangan skenario selama pengembangan. Akibatnya, batas harian terlampaui beberapa kali dan skenario harus dijalankan bertahap dengan opsi {k('--only')}.")
     rep.p(f"Skrip skenario membungkus klien Gemini dengan {k('KlienDenganUlang')}. Bila API menjawab 429 atau 503, permintaan dicoba ulang paling banyak {run_scenarios.BATAS_ULANG_API} kali dengan jeda {angka(run_scenarios.JEDA_AWAL_ULANG, 0)}, {angka(run_scenarios.JEDA_AWAL_ULANG * 2, 0)}, dan {angka(run_scenarios.JEDA_AWAL_ULANG * 4, 0)} detik. Bila tetap gagal, sesi disimpan dengan akhiran {k('_gagal')} agar tidak tertukar dengan transkrip lengkap, skrip berhenti dengan kode keluar 1, dan skenario yang belum selesai dilaporkan. Skrip tidak mengulang tanpa batas.")
 
     # ------------------------------------------------------------------ 7
     rep.h1("7. Uji Coba Skenario")
     rep.h2("7.1 Ringkasan Tujuh Skenario")
-    rep.p(f"Ketujuh skenario didefinisikan pada {k('scripts/run_scenarios.py')} dan dijalankan dengan model {k(model_final[0])}. Setiap skenario menghasilkan transkrip {k('.json')} dan {k('.md')} di {k('results/transcripts/')}. Tabel 7.1 meringkas hasil dari berkas transkrip final; pertanyaan lengkapnya ada di transkrip.")
+    rep.p(f"Ketujuh skenario didefinisikan pada {k('scripts/run_scenarios.py')} dan dijalankan dengan model {k(model_final[0])}. Setiap skenario menghasilkan transkrip {k('.json')} dan {k('.md')} di {k('results/transcripts/')}. Tabel 7.1 meringkas hasil dari berkas transkrip final; pertanyaan lengkapnya ada di transkrip. Pada tabel jejak berikutnya, kolom Langkah menomori aksi secara berurutan, sedangkan kolom Putaran menunjukkan putaran loop, yaitu satu permintaan ke model; dua aksi yang dipanggil model pada putaran yang sama memiliki nomor putaran yang sama.")
     tujuan = {
         "S1": "RAG dan MCP dalam satu pertanyaan multi-langkah", "S2": "Kepatuhan kebijakan (KEB-01) pada jadwal",
         "S3": "Penolakan, kueri OOD dekat (THR)", "S4": "Kueri informal menuju SOP-11", "S5": "Koreksi diri setelah galat argumen (RO5)",
@@ -765,7 +794,7 @@ def build(rep: Report, args) -> None:
     rep.h2("9.1 Thought Terisi pada Tiga Versi")
     rep.p(f"Kami membandingkan jumlah aksi yang thought-nya terisi pada tiga rangkaian transkrip: arsip prompt lama dan arsip prompt final, keduanya dengan {k('gemini-3.5-flash-lite')}, serta transkrip final dengan {k('gemini-3.5-flash')} dan argumen {k('alasan')}. Hasilnya: {tot['lama'][0]} dari {tot['lama'][1]}, {tot['lite'][0]} dari {tot['lite'][1]}, dan {tot['final'][0]} dari {tot['final'][1]} aksi.")
     gambar_thought(rep.workdir / "thought.png", [("flash-lite | prompt lama", thought["lama"]), ("flash-lite | prompt final", thought["lite"]), ("flash | argumen alasan", thought["final"])])
-    rep.figure(rep.workdir / "thought.png", 16, "Gambar 9.1 Aksi dengan thought terisi: total per versi (kiri; abu-abu = aksi tanpa thought) dan per skenario (kanan)")
+    rep.figure(rep.workdir / "thought.png", 16, "Gambar 9.1 Aksi dengan thought terisi: total per versi (kiri; abu-abu = aksi tanpa thought) dan per skenario (kanan). Angka 0 menandai skenario yang memiliki aksi tetapi tanpa thought; seri flash-lite prompt final bernilai 0 di semua skenario.")
     rep.table("Tabel 9.1 Versi yang dibandingkan", [
         ["Versi", "Model", "Perubahan terhadap versi sebelumnya", "Thought terisi"],
         ["Arsip prompt lama", "gemini-3.5-flash-lite", "Prompt sebelum aturan “Thought:”", f"{tot['lama'][0]}/{tot['lama'][1]}"],
@@ -835,12 +864,16 @@ uv run python src/agent_cli.py "Berapa stok SKU-M003 dan di rak mana?"
 uv run python scripts/run_scenarios.py --only S2 S7
 uv run pytest tests/ -q""")
     rep.h2("10.2 Commit Utama dan Tag")
-    daftar = [b for b in git("log", "v0.3-milestone3..HEAD", "--reverse", "--format=%h|%ad|%s", "--date=short").splitlines() if "(m4)" in b]
+    semua_commit = git("log", "v0.3-milestone3..HEAD", "--reverse", "--format=%h|%ad|%s", "--date=short").splitlines()
+    pemulihan = ("1176c24", "c76ad1f")  # commit pemulihan data yang relevan dengan keterbatasan data
+    daftar = [b for b in semua_commit if "(m4)" in b or b.split("|")[0] in pemulihan]
+    assert all(any(b.startswith(h) for b in daftar) for h in pemulihan), "commit pemulihan tidak ditemukan"
     rows = [["Commit", "Tanggal", "Pesan"]] + [[k(b.split("|")[0]), b.split("|")[1], escape(b.split("|", 2)[2])] for b in daftar]
-    rep.table(f"Tabel 10.1 Commit Milestone 4 pada branch milestone-4 sejak tag v0.3-milestone3 ({len(daftar)} commit)", rows, [2.0, 2.4, 11.6], fontsize=8.0)
+    rep.p(f"Sejak tag {k('v0.3-milestone3')}, branch milestone-4 memuat {len(semua_commit)} commit. Tabel 10.1 hanya memuat {len(daftar)} commit utama; daftar lengkapnya ada di riwayat repositori ({k('git log v0.3-milestone3..HEAD')}). Dua commit pemulihan data ({k('1176c24')} dan {k('c76ad1f')}) ikut dimuat karena relevan dengan keterbatasan data: keduanya mengembalikan berkas korpus (KEB-01 sampai KEB-03), kueri benchmark, versi Python, dan berkas laporan M3 yang sempat terhapus dari repositori.", BODYL)
+    rep.table(f"Tabel 10.1 Commit utama Milestone 4 ({len(daftar)} dari {len(semua_commit)} commit sejak tag v0.3-milestone3)", rows, [2.0, 2.4, 11.6], fontsize=8.0)
     tag_hash = git("rev-parse", "--short", f"{TAG}^{{commit}}")
     tag_pesan = git("tag", "-n1", TAG)
-    rep.p(f"Rilis ditandai dengan tag beranotasi {k(TAG)} yang menunjuk ke commit {k(tag_hash or '(belum dibuat)')}; pesan tag: {escape(tag_pesan.replace(TAG, '', 1).strip())}. Versi paket pada {k('pyproject.toml')} adalah 0.4.0. Tautan repositori: {REPO_URL}.")
+    rep.p(f"Rilis ditandai dengan tag beranotasi {k(TAG)} yang menunjuk ke commit {k(tag_hash or '(belum dibuat)')}; pesan tag: {escape(tag_pesan.replace(TAG, '', 1).strip())}. Versi paket pada {k('pyproject.toml')} adalah 0.4.0. Tautan repositori: {REPO_URL}.", BODYL)
     rep.h2("10.3 Pembagian Peran")
     rep.table("Tabel 10.2 Pembagian peran Milestone 4 (sesuai tabel Anggota Tim pada README)",
               [["Anggota", "NIM", "Peran Milestone 4"]] + [[escape(n), nim, escape(r)] for n, nim, r in peran], [4.4, 2.2, 9.4], fontsize=8.8)
@@ -868,12 +901,13 @@ uv run pytest tests/ -q""")
         "Memakai kunci dengan kuota yang lebih besar agar skenario dapat diulang dan transkrip dapat dibandingkan secara adil.",
     ])
     rep.h2("11.3 Kesimpulan")
-    rep.p(f"Milestone 4 menghubungkan modul pencarian rute, penjadwalan, dan basis pengetahuan melalui agen ReAct dengan Gemini. Server FastMCP menyediakan 9 alat baca yang memvalidasi argumen dan mengembalikan galat terstruktur, sedangkan pencarian dokumen tetap menjadi alat lokal agen yang bersitasi. Koreksi diri dibatasi di kode, sitasi divalidasi terhadap potongan yang diambil, dan pertanyaan tanpa dasar ditolak dengan kalimat baku.")
-    rep.p(f"Pada tujuh skenario dengan {model_final[0]}, semua sesi berhenti dengan jawaban akhir dan sitasi valid; S5 dan S7 memperlihatkan koreksi diri dari galat alat, S3 dan S6 menolak, dan S1 serta S2 memakai dokumen dan alat sekaligus. Argumen wajib alasan membuat {tot['final'][0]} dari {tot['final'][1]} aksi bertought pada transkrip final, tetapi penyebab perbaikan itu belum dapat dipisahkan antara model dan kode. Keterbatasan utama adalah model bukan 2.5 Flash, kuota free tier, satu eksekusi per skenario, dan validasi sitasi yang belum memeriksa isi. "
-          + (f"Seluruh {pytest_hasil['total']} pengujian otomatis lulus pada saat laporan dibuat." if pytest_hasil["gagal"] == 0
-             else f"Terdapat {pytest_hasil['gagal']} pengujian yang gagal pada saat laporan dibuat; lihat Bab 8."))
+    lulus = (f"Seluruh {pytest_hasil['total']} pengujian otomatis lulus pada saat laporan dibuat." if pytest_hasil["gagal"] == 0
+             else f"Terdapat {pytest_hasil['gagal']} pengujian yang gagal pada saat laporan dibuat; lihat Bab 8.")
+    rep.p(f"Milestone 4 menghubungkan modul pencarian rute (M1), penjadwalan (M2), dan basis pengetahuan (M3) melalui agen ReAct dengan Gemini. Pada tujuh skenario dengan {model_final[0]}, semua sesi berhenti dengan jawaban akhir dan sitasi valid: S5 dan S7 memperlihatkan koreksi diri dari galat alat, S3 dan S6 menolak, serta S1 dan S2 memakai dokumen dan alat sekaligus. {lulus}")
+    rep.p(f"Terhadap tiga komponen rubrik, hasilnya sebagai berikut. <b>Agen ReAct (30%):</b> loop dengan batas koreksi diri dan pengaman galat alat dijelaskan pada Bab 4 (Tabel 4.1), thought terisi pada {tot['final'][0]} dari {tot['final'][1]} aksi di transkrip final (Tabel 9.1), dan {pb.get('test_agent_core.py', 0)} pengujian pada {k('test_agent_core.py')} menguji cabang-cabang loop. <b>MCP Tool Calling (40%):</b> server menyediakan 9 alat dengan validasi argumen dan galat terstruktur (Bab 3, Tabel 3.1 dan 3.3), diuji oleh {pb.get('test_mcp_server.py', 0)} pengujian pada {k('test_mcp_server.py')} dan {pb.get('test_warehouse_db.py', 0)} pada {k('test_warehouse_db.py')}, serta dipakai pada transkrip S1, S2, S5, dan S7. <b>Grounding (30%):</b> sitasi {k('[doc_id, bab]')} divalidasi terhadap potongan yang diambil (Bab 5), sitasi valid pada S1, S2, S4, dan S7, S3 dan S6 ditolak dengan kalimat baku, dan {pb.get('test_kb_tool.py', 0)} pengujian pada {k('test_kb_tool.py')} bersama pengujian sitasi pada {k('test_agent_core.py')} menjaga perilaku itu.")
+    rep.p(f"Keterbatasan utama adalah model bukan 2.5 Flash, kuota free tier yang membatasi pengulangan, satu eksekusi per skenario, dan validasi sitasi yang memeriksa keberadaan sumber tetapi belum kesesuaian isinya (temuan pada S2, S4, dan S7). Penolakan pada S6 juga tidak didukung catatan pencarian. Peningkatan thought terisi dari {tot['lite'][0]}/{tot['lite'][1]} menjadi {tot['final'][0]}/{tot['final'][1]} belum dapat dikaitkan ke model atau ke argumen alasan saja. Rincian keterbatasan dan rencana lanjutan ada pada Bagian 11.1 dan 11.2.")
 
-    rep.story.append(PageBreak())
+    rep.story.append(CondPageBreak(7 * cm))
     rep.h1("Daftar Pustaka")
     for ref in (
         "Lewis, P., dkk. (2020). Retrieval-augmented generation for knowledge-intensive NLP tasks. <i>Advances in Neural Information Processing Systems 33</i>.",
@@ -883,7 +917,7 @@ uv run pytest tests/ -q""")
         "FastMCP. (t.t.). <i>FastMCP documentation</i>. https://gofastmcp.com",
         "Laporan Milestone 3 kelompok 19. (2026). <i>Basis Pengetahuan Korpus dan Vector Semantic Search</i> (Grup19-Tugas03.pdf).",
     ):
-        rep.p(ref, ParagraphStyle("ref", parent=BODY, leftIndent=16, firstLineIndent=-16, fontSize=10, leading=13.5, spaceAfter=5))
+        rep.p(ref, ParagraphStyle("ref", parent=BODYL, leftIndent=16, firstLineIndent=-16, fontSize=10, leading=13.5, spaceAfter=5))
 
 
 def main() -> None:
