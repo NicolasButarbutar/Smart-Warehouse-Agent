@@ -71,15 +71,16 @@ ATURAN KETAT:
 - Angka operasional (stok, jumlah, biaya, kapasitas, skor, tanggal transaksi) HANYA boleh diambil dari keluaran alat MCP. Jangan pernah mengarang atau memperkirakan angka.
 - Setiap pernyataan yang bersumber dari dokumen WAJIB menyertakan sitasi berupa tanda kurung siku berisi nilai bidang `doc_id`, koma, lalu nilai bidang `bab` yang disalin PERSIS dari potongan yang diambil, lengkap dengan nomor dan judul babnya (misalnya `[SOP-05, 2. Penyimpangan Suhu dan Keputusan Mutu]`). Jangan menyingkat menjadi "Bab 2" dan jangan mengutip bab yang tidak pernah diambil.
 - CEK KETERJAWABAN: Pastikan potongan dokumen yang ditemukan benar-benar memuat jawaban yang diminta, bukan sekadar memiliki topik yang mirip (contoh: jika ditanya tentang THR atau tunjangan hari raya tetapi potongan hanya membahas lembur atau shift, jangan dipaksakan menjawab).
-- Jika informasi tidak ditemukan atau tidak cukup untuk menjawab, gunakan kalimat penolakan baku berikut secara persis:
+- Kalimat penolakan baku HANYA untuk pertanyaan pengetahuan yang tidak didukung dokumen di korpus, atau pertanyaan di luar domain gudang. Gunakan secara persis:
   "{REFUSAL_SENTENCE}"
+- JANGAN memakai kalimat penolakan baku hanya karena alat MCP mengembalikan `ok: false`. Galat alat bukan berarti informasinya tidak ada; lihat aturan KOREKSI DIRI.
 
 PENALARAN:
 - Sebelum memanggil alat, tuliskan satu kalimat singkat berisi alasan memilih alat tersebut.
 
 KOREKSI DIRI:
 - Jika `cari_dokumen` mengembalikan `di_bawah_ambang: true`, rumuskan ulang kueri ke istilah formal/baku gudang lalu panggil ulang (maksimal {MAX_REFORMULATIONS} kali).
-- Jika alat MCP mengembalikan `ok: false` beserta field `saran`, perbaiki argumen sesuai `saran` dan coba lagi (maksimal {MAX_TOOL_RETRIES} kali per alat).
+- Jika alat MCP mengembalikan `ok: false`, baca `pesan` dan `saran`. Bila `saran` memberi perbaikan yang masih memenuhi tujuan pengguna, coba ulang alat itu dengan argumen yang diperbaiki (maksimal {MAX_TOOL_RETRIES} kali per alat), lalu jelaskan kepada pengguna apa yang tidak mungkin (berdasarkan `pesan`) dan apa yang dilakukan sebagai gantinya. Bila tidak bisa diperbaiki, jelaskan kendalanya dengan jujur memakai `pesan`.
 - Jangan mengulangi panggilan alat yang sama persis dengan argumen yang sama.
 - Teruskan ID/kode (SKU, rak, pesanan) PERSIS seperti ditulis pengguna ke alat; jangan menebak atau menormalkannya sendiri. Biarkan validasi alat yang menilai, lalu ikuti `saran` bila alat menolaknya."""
 
@@ -237,6 +238,27 @@ def _jalankan_cari_dokumen(
                      "Jangan ulangi panggilan yang sama; sampaikan kegagalan ini kepada pengguna.")
 
 
+def _perintah_revisi_galat(nama_alat: str, obs: Dict[str, Any], masih_boleh: bool) -> str:
+    """Perintah satu kali agar galat alat tidak dijawab dengan kalimat penolakan pengetahuan."""
+    kepala = (
+        f"Alat {nama_alat} mengembalikan galat (kode: {obs.get('kode')}). "
+        f"pesan: {obs.get('pesan')} saran: {obs.get('saran')} "
+        "Galat alat BUKAN alasan memakai kalimat penolakan baku; kalimat itu hanya untuk "
+        "pengetahuan yang tidak ada di dokumen. "
+    )
+    if masih_boleh:
+        return kepala + (
+            "Bila saran memberi perbaikan yang masih memenuhi tujuan pengguna, panggil ulang "
+            "alat dengan argumen yang diperbaiki, lalu jelaskan apa yang tidak mungkin "
+            "(berdasarkan pesan) dan apa yang dilakukan sebagai gantinya. Bila tidak bisa "
+            "diperbaiki, jelaskan kendalanya dengan jujur."
+        )
+    return kepala + (
+        "Batas coba ulang alat ini sudah habis, jadi jangan memanggilnya lagi. Jelaskan "
+        "kendalanya dengan jujur berdasarkan pesan dan data yang sudah ada."
+    )
+
+
 def _minta_llm(
     llm: LLMClient, contents: List[types.Content], tools: List[types.Tool], system_prompt: str
 ) -> Tuple[Optional[LLMResponse], Optional[Dict[str, Any]]]:
@@ -270,6 +292,8 @@ async def run_agent_async(
     rag_below_threshold_pending = False
     mcp_retries_used: Dict[str, int] = {}
     mcp_retry_pending: Dict[str, bool] = {}
+    galat_mcp_terakhir: Optional[Tuple[str, Dict[str, Any]]] = None
+    revisi_galat_dipakai = False
     stopped_reason = "final_answer"
     final_answer = ""
 
@@ -306,6 +330,39 @@ async def run_agent_async(
                         stopped_reason = "RESPONS_KOSONG"
                     if resp.thought:
                         trace.append(TraceStep(step=step_num, thought=resp.thought))
+                    if (
+                        stopped_reason == "final_answer"
+                        and galat_mcp_terakhir is not None
+                        and not revisi_galat_dipakai
+                        and _normalize(final_answer) == _normalize(REFUSAL_SENTENCE)
+                    ):
+                        # Galat alat bukan penolakan pengetahuan: minta revisi satu kali.
+                        revisi_galat_dipakai = True
+                        nama_alat, obs_galat = galat_mcp_terakhir
+                        masih_boleh = not (
+                            mcp_retry_pending.get(nama_alat)
+                            and mcp_retries_used.get(nama_alat, 0) >= MAX_TOOL_RETRIES
+                        )
+                        trace.append(
+                            TraceStep(
+                                step=step_num,
+                                thought=(
+                                    f"Pengaman: kalimat penolakan baku dipakai padahal alat {nama_alat} "
+                                    "mengembalikan ok:false; model diminta merevisi jawabannya."
+                                ),
+                                observation={
+                                    "tindakan_galat_alat": "minta_revisi",
+                                    "alat": nama_alat,
+                                    "kode": obs_galat.get("kode"),
+                                    "coba_ulang_tersisa": masih_boleh,
+                                },
+                            )
+                        )
+                        contents.append(types.Content(role="user", parts=[types.Part.from_text(
+                            text=_perintah_revisi_galat(nama_alat, obs_galat, masih_boleh)
+                        )]))
+                        final_answer = ""
+                        continue
                     break
 
                 thought = "\n".join(t for t in (resp.thought, resp.text) if t) or None
@@ -382,6 +439,11 @@ async def run_agent_async(
                         )
                     )
                     thought = None  # satu thought untuk semua panggilan pada putaran yang sama
+                    galat_mcp_terakhir = (
+                        (call.name, obs)
+                        if call.name != "cari_dokumen" and isinstance(obs, dict) and obs.get("ok") is False
+                        else None
+                    )
                     bagian = types.Part.from_function_response(
                         name=call.name,
                         response=obs if isinstance(obs, dict) else {"result": obs},

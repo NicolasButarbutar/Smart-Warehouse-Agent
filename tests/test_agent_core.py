@@ -470,3 +470,112 @@ def test_perbaikan_sitasi_menyodorkan_sitasi_sah_tanpa_placeholder():
     assert "[SOP-03, Bab 2]" in perintah
     assert "[doc_id, bab]" not in perintah
     assert res.citations_valid is True
+
+
+# --- Galat alat bukan penolakan pengetahuan ---------------------------------
+
+def _panggil_stok(sku: str) -> LLMResponse:
+    return LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={"sku": sku})])
+
+
+def _teks_pengguna(contents) -> list:
+    return [p.text for c in contents if c.role == "user" for p in c.parts if p.text]
+
+
+def test_prompt_membedakan_galat_alat_dari_penolakan_pengetahuan():
+    prompt = agent_core.build_system_prompt()
+    assert "HANYA untuk pertanyaan pengetahuan" in prompt
+    assert "JANGAN memakai kalimat penolakan baku hanya karena alat MCP mengembalikan `ok: false`" in prompt
+    assert "baca `pesan` dan `saran`" in prompt
+    assert "jelaskan kepada pengguna apa yang tidak mungkin" in prompt
+
+
+def test_refusal_setelah_galat_alat_diminta_revisi_lalu_coba_ulang():
+    llm = FakeLLM([
+        _panggil_stok("INVALID"),
+        LLMResponse(text=agent_core.REFUSAL_SENTENCE),
+        _panggil_stok("SKU-001"),
+        LLMResponse(text="SKU yang diminta tidak valid; stok SKU-001 adalah 42 unit."),
+    ])
+    res = agent_core.run_agent("Cek stok", llm, mcp_target=_make_test_mcp(), rag_fn=_fake_rag)
+
+    assert res.stopped_reason == "final_answer"
+    assert "42" in res.answer and res.answer != agent_core.REFUSAL_SENTENCE
+    pengaman = [s for s in res.trace if isinstance(s.observation, dict)
+                and s.observation.get("tindakan_galat_alat") == "minta_revisi"]
+    assert len(pengaman) == 1
+    assert pengaman[0].observation["alat"] == "cek_stok"
+    assert pengaman[0].observation["coba_ulang_tersisa"] is True
+    assert [s.observation["ok"] for s in res.trace if s.action] == [False, True]
+
+
+def test_perintah_revisi_memuat_pesan_saran_dan_larangan_refusal():
+    dilihat = []
+
+    def skrip(contents, tools, system_prompt):
+        dilihat.append(_teks_pengguna(contents))
+        return [_panggil_stok("INVALID"), LLMResponse(text=agent_core.REFUSAL_SENTENCE),
+                LLMResponse(text="Gagal karena SKU tidak ditemukan.")][len(dilihat) - 1]
+
+    _tanya(skrip)
+    perintah = dilihat[-1][-1]
+    assert "cek_stok" in perintah and "Gunakan format SKU-001" in perintah
+    assert "BUKAN alasan memakai kalimat penolakan baku" in perintah
+
+
+def test_pengaman_menghormati_batas_coba_ulang():
+    mcp = FastMCP("test-batas")
+    terpanggil = []
+
+    @mcp.tool()
+    def cek_stok(sku: str) -> Dict[str, Any]:
+        terpanggil.append(sku)
+        return {"ok": False, "kode": "TIDAK_LAYAK", "pesan": "Tidak ada stok.", "saran": "Coba SKU lain."}
+
+    dilihat = []
+
+    def skrip(contents, tools, system_prompt):
+        dilihat.append(_teks_pengguna(contents))
+        return [
+            _panggil_stok("A"), _panggil_stok("B"),
+            LLMResponse(text=agent_core.REFUSAL_SENTENCE),
+            _panggil_stok("C"),
+            LLMResponse(text="Stok tidak tersedia: Tidak ada stok."),
+        ][len(dilihat) - 1]
+
+    res = _tanya(skrip, mcp_target=mcp)
+    assert terpanggil == ["A", "B"]  # percobaan ketiga ditolak agen, bukan dijalankan
+    obs_batas = [s.observation for s in res.trace if s.action and s.observation.get("kode") == "BATAS_COBA_ULANG"]
+    assert len(obs_batas) == 1
+    assert "jangan memanggilnya lagi" in dilihat[3][-1]
+    pengaman = next(s.observation for s in res.trace
+                    if isinstance(s.observation, dict) and "tindakan_galat_alat" in s.observation)
+    assert pengaman["coba_ulang_tersisa"] is False
+    assert res.answer == "Stok tidak tersedia: Tidak ada stok."
+
+
+def test_pengaman_hanya_sekali():
+    llm = FakeLLM([
+        _panggil_stok("INVALID"),
+        LLMResponse(text=agent_core.REFUSAL_SENTENCE),
+        LLMResponse(text=agent_core.REFUSAL_SENTENCE),
+    ])
+    res = agent_core.run_agent("Cek stok", llm, mcp_target=_make_test_mcp(), rag_fn=_fake_rag)
+    assert res.answer == agent_core.REFUSAL_SENTENCE
+    assert sum(1 for s in res.trace if isinstance(s.observation, dict)
+               and "tindakan_galat_alat" in s.observation) == 1
+
+
+def test_penolakan_pengetahuan_tidak_memicu_pengaman():
+    # Refusal setelah RAG di bawah ambang, tanpa galat alat MCP: tidak ada revisi.
+    res = _tanya([_panggil_rag(kueri="istilah samar"), LLMResponse(text=agent_core.REFUSAL_SENTENCE)])
+    assert res.answer == agent_core.REFUSAL_SENTENCE
+    assert not any(isinstance(s.observation, dict) and "tindakan_galat_alat" in s.observation
+                   for s in res.trace)
+
+
+def test_refusal_setelah_alat_mcp_sukses_tidak_memicu_pengaman():
+    res = _tanya([_panggil_stok("SKU-001"), LLMResponse(text=agent_core.REFUSAL_SENTENCE)])
+    assert res.answer == agent_core.REFUSAL_SENTENCE
+    assert not any(isinstance(s.observation, dict) and "tindakan_galat_alat" in s.observation
+                   for s in res.trace)
