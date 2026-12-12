@@ -579,3 +579,84 @@ def test_refusal_setelah_alat_mcp_sukses_tidak_memicu_pengaman():
     assert res.answer == agent_core.REFUSAL_SENTENCE
     assert not any(isinstance(s.observation, dict) and "tindakan_galat_alat" in s.observation
                    for s in res.trace)
+
+
+# --- Thought eksplisit (ReAct) dan kepatuhan kebijakan -----------------------
+
+def test_prompt_mewajibkan_thought_sebelum_setiap_aksi():
+    prompt = agent_core.build_system_prompt()
+    assert 'Sebelum SETIAP pemanggilan alat, Anda WAJIB menulis satu kalimat singkat berawalan "Thought: "' in prompt
+    assert "pada giliran yang sama dengan pemanggilan alatnya" in prompt
+    assert 'Jangan menulis "Thought:" pada jawaban akhir' in prompt
+
+
+def test_teks_sebelum_aksi_tercatat_sebagai_thought_tanpa_ringkasan_bawaan():
+    res = _tanya([
+        LLMResponse(text="Thought: Saya perlu stok terkini, jadi memanggil cek_stok.",
+                    tool_calls=[ToolCall(name="cek_stok", args={"sku": "SKU-001"})]),
+        LLMResponse(text="Stok SKU-001 adalah 42 unit."),
+    ])
+    langkah = res.trace[0]
+    assert langkah.action == "cek_stok"
+    # Awalan dibuang agar transkrip tidak berbunyi "Thought: Thought: ...".
+    assert langkah.thought == "Saya perlu stok terkini, jadi memanggil cek_stok."
+    assert agent_cli.format_transcript_md(res).count("Thought: Saya") == 0
+    assert "- **Thought**: Saya perlu stok terkini" in agent_cli.format_transcript_md(res)
+
+
+def test_thought_bawaan_dan_teks_aksi_digabung():
+    res = _tanya([
+        LLMResponse(thought="Ringkasan penalaran bawaan.", text="thought: Memanggil cek_stok.",
+                    tool_calls=[ToolCall(name="cek_stok", args={"sku": "SKU-001"})]),
+        LLMResponse(text="Selesai."),
+    ])
+    assert res.trace[0].thought == "Ringkasan penalaran bawaan.\nMemanggil cek_stok."
+
+
+def test_satu_thought_untuk_beberapa_aksi_dalam_satu_putaran():
+    res = _tanya([
+        LLMResponse(text="Thought: Butuh dua stok sekaligus.",
+                    tool_calls=[ToolCall(name="cek_stok", args={"sku": "SKU-001"}),
+                                ToolCall(name="cek_stok", args={"sku": "SKU-002"})]),
+        LLMResponse(text="Selesai."),
+    ])
+    assert [s.thought for s in res.trace] == ["Butuh dua stok sekaligus.", None]
+
+
+def test_prompt_kepatuhan_wajib_cari_dokumen_dan_sitasi():
+    prompt = agent_core.build_system_prompt()
+    assert "KEPATUHAN" in prompt and "KEDUANYA" in prompt
+    assert "KEB-01" in prompt
+    assert "kutip dengan sitasi" in prompt
+    assert "Jangan menyimpulkan isi kebijakan hanya dari deskripsi alat" in prompt
+
+
+def test_prompt_saran_harus_realistis():
+    prompt = agent_core.build_system_prompt()
+    assert "HARUS realistis dan berdasar data keluaran alat" in prompt
+    assert "satu operator forklift tidak mungkin mengisi semua shift" in prompt
+    assert "menambah operator forklift berlisensi" in prompt
+
+
+def test_alur_kepatuhan_kebijakan_memakai_dokumen_dan_alat_dengan_sitasi():
+    def rag_keb(kueri: str, **_kw: Any) -> Dict[str, Any]:
+        return {
+            "kueri": kueri, "top_similarity": 0.8, "di_bawah_ambang": False,
+            "potongan": [{"doc_id": "KEB-01", "judul": "Kebijakan Penjadwalan Shift",
+                          "bab": "2. Aturan Penugasan, Kuota, dan Operator Forklift",
+                          "chunk_id": "KEB-01_1", "teks": "Setiap shift minimal satu operator forklift.",
+                          "similarity": 0.8}],
+        }
+
+    res = _tanya([
+        LLMResponse(text="Thought: Cari kebijakan jadwal dulu.",
+                    tool_calls=[ToolCall(name="cari_dokumen", args={"kueri": "operator forklift per shift"})]),
+        LLMResponse(text="Thought: Periksa datanya dengan alat.",
+                    tool_calls=[ToolCall(name="cek_stok", args={"sku": "SKU-001"})]),
+        LLMResponse(text="Setiap shift wajib punya operator forklift "
+                         "[KEB-01, 2. Aturan Penugasan, Kuota, dan Operator Forklift]; "
+                         "satu operator tidak cukup, tambahkan operator berlisensi."),
+    ], rag_fn=rag_keb)
+    assert res.tools_used == ["cari_dokumen", "cek_stok"]
+    assert res.citations_valid is True
+    assert [s.thought for s in res.trace[:2]] == ["Cari kebijakan jadwal dulu.", "Periksa datanya dengan alat."]

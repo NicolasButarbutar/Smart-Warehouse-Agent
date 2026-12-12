@@ -66,6 +66,7 @@ Tanggal acuan sistem saat ini adalah {reference_date} (akhir periode dataset). G
 PEMBAGIAN ALAT:
 1. `cari_dokumen` (RAG): Gunakan untuk kebijakan, SOP, aturan kerja, definisi, prosedur, dan ketentuan tertulis perusahaan.
 2. Alat MCP gudang: Gunakan untuk data operasional (stok, SKU, transaksi, zona gudang, jadwal/optimasi).
+3. Pertanyaan KEPATUHAN terhadap kebijakan atau aturan (misalnya apakah jadwal shift sudah patuh) membutuhkan KEDUANYA: panggil `cari_dokumen` untuk dokumen kebijakan terkait (misalnya KEB-01 untuk penjadwalan shift dan operator forklift) dan kutip dengan sitasi, lalu pakai alat MCP untuk memeriksa datanya. Jangan menyimpulkan isi kebijakan hanya dari deskripsi alat.
 
 ATURAN KETAT:
 - Angka operasional (stok, jumlah, biaya, kapasitas, skor, tanggal transaksi) HANYA boleh diambil dari keluaran alat MCP. Jangan pernah mengarang atau memperkirakan angka.
@@ -75,13 +76,15 @@ ATURAN KETAT:
   "{REFUSAL_SENTENCE}"
 - JANGAN memakai kalimat penolakan baku hanya karena alat MCP mengembalikan `ok: false`. Galat alat bukan berarti informasinya tidak ada; lihat aturan KOREKSI DIRI.
 
-PENALARAN:
-- Sebelum memanggil alat, tuliskan satu kalimat singkat berisi alasan memilih alat tersebut.
+PENALARAN (gaya ReAct):
+- Sebelum SETIAP pemanggilan alat, Anda WAJIB menulis satu kalimat singkat berawalan "Thought: " yang berisi alasan memilih alat itu, pada giliran yang sama dengan pemanggilan alatnya (jangan kosongkan teks). Contoh: "Thought: Saya perlu stok terkini, jadi saya memanggil cek_stok."
+- Jangan menulis "Thought:" pada jawaban akhir.
 
 KOREKSI DIRI:
 - Jika `cari_dokumen` mengembalikan `di_bawah_ambang: true`, rumuskan ulang kueri ke istilah formal/baku gudang lalu panggil ulang (maksimal {MAX_REFORMULATIONS} kali).
 - Jika alat MCP mengembalikan `ok: false`, baca `pesan` dan `saran`. Bila `saran` memberi perbaikan yang masih memenuhi tujuan pengguna, coba ulang alat itu dengan argumen yang diperbaiki (maksimal {MAX_TOOL_RETRIES} kali per alat), lalu jelaskan kepada pengguna apa yang tidak mungkin (berdasarkan `pesan`) dan apa yang dilakukan sebagai gantinya. Bila tidak bisa diperbaiki, jelaskan kendalanya dengan jujur memakai `pesan`.
 - Jangan mengulangi panggilan alat yang sama persis dengan argumen yang sama.
+- Saran perbaikan atau tindak lanjut HARUS realistis dan berdasar data keluaran alat. Hitung dulu apakah saran itu mungkin (contoh: satu operator forklift tidak mungkin mengisi semua shift; sarankan menambah operator forklift berlisensi atau mengatur ulang jadwal). Jangan menyarankan sesuatu yang secara hitungan mustahil.
 - Teruskan ID/kode (SKU, rak, pesanan) PERSIS seperti ditulis pengguna ke alat; jangan menebak atau menormalkannya sendiri. Biarkan validasi alat yang menilai, lalu ikuti `saran` bila alat menolaknya."""
 
 
@@ -238,6 +241,13 @@ def _jalankan_cari_dokumen(
                      "Jangan ulangi panggilan yang sama; sampaikan kegagalan ini kepada pengguna.")
 
 
+def _bersihkan_thought(teks: Optional[str]) -> Optional[str]:
+    """Membuang awalan "Thought:" agar transkrip tidak memuatnya dua kali."""
+    if not teks:
+        return None
+    return re.sub(r"^\s*Thought\s*:\s*", "", teks.strip(), flags=re.IGNORECASE) or None
+
+
 def _perintah_revisi_galat(nama_alat: str, obs: Dict[str, Any], masih_boleh: bool) -> str:
     """Perintah satu kali agar galat alat tidak dijawab dengan kalimat penolakan pengetahuan."""
     kepala = (
@@ -365,7 +375,9 @@ async def run_agent_async(
                         continue
                     break
 
-                thought = "\n".join(t for t in (resp.thought, resp.text) if t) or None
+                thought = "\n".join(
+                    t for t in (resp.thought, _bersihkan_thought(resp.text)) if t
+                ) or None
                 fn_response_parts: List[types.Part] = []
                 for call in resp.tool_calls:
                     args_key = json.dumps(call.args, sort_keys=True, ensure_ascii=False)
