@@ -53,3 +53,14 @@ def test_galat_lain_tidak_dicoba_ulang():
     with pytest.raises(_Galat):
         _klien(llm, jeda).generate([], [], "")
     assert llm.panggilan == 1 and jeda == []
+
+
+def test_daftar_skenario_s1_sampai_s7_unik():
+    kode = [s.code for s in run_scenarios.SCENARIOS]
+    assert kode == [f"S{i}" for i in range(1, 8)]
+    assert len({s.slug for s in run_scenarios.SCENARIOS}) == 7
+
+
+def test_s7_meminta_tiga_staf_per_shift():
+    s7 = next(s for s in run_scenarios.SCENARIOS if s.code == "S7")
+    assert "3 staf per shift" in s7.question

@@ -73,6 +73,12 @@ SCENARIOS: List[Scenario] = [
         label="Penolakan aman, OOD jauh",
         question="Tips menurunkan berat badan dengan cepat",
     ),
+    Scenario(
+        code="S7",
+        slug="S7_koreksi_diri_galat_alat",
+        label="Koreksi diri setelah galat alat",
+        question="Buatkan jadwal shift 5 hari dengan 3 staf per shift.",
+    ),
 ]
 
 
