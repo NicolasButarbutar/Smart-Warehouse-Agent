@@ -1,6 +1,6 @@
 {
   "question": "Berapa jarak rute terpendek dari DOCK_IN ke RO5?",
-  "answer": "Jarak rute terpendek dari `DOCK_IN` ke `R05` adalah **16,5 meter** melalui jalur:\n`DOCK_IN` → `STAGING` → `J1` → `J3` → `J5` → `R05`.",
+  "answer": "Jarak rute terpendek dari `DOCK_IN` ke `R05` adalah **16,5 meter**.\n\nRute yang ditempuh:\n`DOCK_IN` ➔ `STAGING` ➔ `J1` ➔ `J3` ➔ `J5` ➔ `R05`",
   "trace": [
     {
       "step": 1,
@@ -35,5 +35,5 @@
   "citation_issues": [],
   "stopped_reason": "final_answer",
   "model": "gemini-3.5-flash-lite",
-  "timestamp": "2026-12-12T02:49:52.815551+00:00"
+  "timestamp": "2026-12-12T04:29:03.716920+00:00"
 }

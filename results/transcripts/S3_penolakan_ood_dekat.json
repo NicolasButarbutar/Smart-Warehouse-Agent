@@ -56,61 +56,6 @@
           }
         ]
       }
-    },
-    {
-      "step": 2,
-      "thought": null,
-      "action": "cari_dokumen",
-      "action_input": {
-        "kueri": "tunjangan gaji kompensasi THR"
-      },
-      "observation": {
-        "kueri": "tunjangan gaji kompensasi THR",
-        "top_similarity": 0.6442905068397522,
-        "di_bawah_ambang": false,
-        "potongan": [
-          {
-            "doc_id": "KEB-02",
-            "judul": "Kebijakan Lembur, Cuti, dan Tukar Shift",
-            "bab": "4. Tanggung Jawab dan Contoh Penerapan",
-            "chunk_id": "KEB-02::010",
-            "teks": "Bila ia lembur dua jam pada hari kerja, upahnya Rp30.000 untuk jam pertama dan Rp40.000 untuk jam kedua, sehingga totalnya Rp70.000. Contoh lain, karyawan yang telah lembur 16 jam dalam seminggu hanya boleh menambah 2 jam lagi pada minggu itu.",
-            "similarity": 0.6442905068397522
-          },
-          {
-            "doc_id": "KEB-02",
-            "judul": "Kebijakan Lembur, Cuti, dan Tukar Shift",
-            "bab": "1. Lembur",
-            "chunk_id": "KEB-02::002",
-            "teks": "Upah Lembur. Pada hari kerja, jam lembur pertama dibayar 1,5 kali upah sejam dan jam berikutnya 2 kali upah sejam. Upah sejam dihitung 1/173 dari upah sebulan. Lembur pada hari libur mengikuti tabel kelipatan dari bagian SDM.",
-            "similarity": 0.6297057867050171
-          },
-          {
-            "doc_id": "KEB-02",
-            "judul": "Kebijakan Lembur, Cuti, dan Tukar Shift",
-            "bab": "2. Cuti dan Izin Sakit",
-            "chunk_id": "KEB-02::005",
-            "teks": "Cuti Tahunan. Karyawan yang bekerja 12 bulan berturut-turut berhak atas 12 hari cuti tahunan. Pengajuan disampaikan melalui WMS minimal 7 hari sebelumnya dan disetujui Supervisor Gudang. Pada periode promosi besar, hanya 10 persen staf per departemen yang dapat cuti bersamaan.",
-            "similarity": 0.6043851971626282
-          },
-          {
-            "doc_id": "KEB-02",
-            "judul": "Kebijakan Lembur, Cuti, dan Tukar Shift",
-            "bab": "1. Lembur",
-            "chunk_id": "KEB-02::000",
-            "teks": "Kebijakan ini mengatur kerja di luar jadwal, hak cuti, dan pertukaran jadwal antarkaryawan secara adil dan tertib. Syarat Lembur. Lembur dilakukan atas permintaan Supervisor Gudang dan persetujuan karyawan bersangkutan, tertulis maupun digital melalui WMS.",
-            "similarity": 0.5949744582176208
-          },
-          {
-            "doc_id": "KEB-02",
-            "judul": "Kebijakan Lembur, Cuti, dan Tukar Shift",
-            "bab": "4. Tanggung Jawab dan Contoh Penerapan",
-            "chunk_id": "KEB-02::011",
-            "teks": "Karyawan yang cuti tidak boleh diminta kembali bekerja tanpa persetujuannya, dan cuti yang dibatalkan oleh perusahaan dikembalikan ke saldo. Sisa cuti tahunan dapat dipakai sampai enam bulan pada tahun berikutnya.",
-            "similarity": 0.5915716886520386
-          }
-        ]
-      }
     }
   ],
   "tools_used": [
@@ -120,5 +65,5 @@
   "citation_issues": [],
   "stopped_reason": "final_answer",
   "model": "gemini-3.5-flash-lite",
-  "timestamp": "2026-12-12T03:45:35.878022+00:00"
+  "timestamp": "2026-12-12T04:27:31.242960+00:00"
 }
