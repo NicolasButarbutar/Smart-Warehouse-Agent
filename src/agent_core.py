@@ -77,15 +77,41 @@ ATURAN KETAT:
 - JANGAN memakai kalimat penolakan baku hanya karena alat MCP mengembalikan `ok: false`. Galat alat bukan berarti informasinya tidak ada; lihat aturan KOREKSI DIRI.
 
 PENALARAN (gaya ReAct):
-- Sebelum SETIAP pemanggilan alat, Anda WAJIB menulis satu kalimat singkat berawalan "Thought: " yang berisi alasan memilih alat itu, pada giliran yang sama dengan pemanggilan alatnya (jangan kosongkan teks). Contoh: "Thought: Saya perlu stok terkini, jadi saya memanggil cek_stok."
-- Jangan menulis "Thought:" pada jawaban akhir.
+- Setiap alat (`cari_dokumen` dan semua alat MCP) punya argumen `alasan` yang WAJIB diisi pada SETIAP panggilan: satu kalimat singkat tentang kenapa alat itu dipanggil sekarang (contoh: "Saya perlu stok terkini SKU-M003."). Argumen ini hanya untuk pencatatan penalaran; isi tetap dengan kalimat Anda sendiri, bukan salinan pertanyaan pengguna.
 
 KOREKSI DIRI:
 - Jika `cari_dokumen` mengembalikan `di_bawah_ambang: true`, rumuskan ulang kueri ke istilah formal/baku gudang lalu panggil ulang (maksimal {MAX_REFORMULATIONS} kali).
 - Jika alat MCP mengembalikan `ok: false`, baca `pesan` dan `saran`. Bila `saran` memberi perbaikan yang masih memenuhi tujuan pengguna, coba ulang alat itu dengan argumen yang diperbaiki (maksimal {MAX_TOOL_RETRIES} kali per alat), lalu jelaskan kepada pengguna apa yang tidak mungkin (berdasarkan `pesan`) dan apa yang dilakukan sebagai gantinya. Bila tidak bisa diperbaiki, jelaskan kendalanya dengan jujur memakai `pesan`.
+- Bila alat menolak karena tidak layak (misalnya `TIDAK_LAYAK`), pilih perbaikan yang TERDEKAT dengan permintaan pengguna dan masih layak menurut `pesan` dan `saran` (contoh: 3 staf per shift tidak layak, coba 2 staf, bukan langsung 1). Jangan menurunkan permintaan lebih jauh dari yang perlu.
 - Jangan mengulangi panggilan alat yang sama persis dengan argumen yang sama.
+- Jangan menambah istilah, singkatan, atau rincian yang tidak ada di potongan dokumen yang diambil.
 - Saran perbaikan atau tindak lanjut HARUS realistis dan berdasar data keluaran alat. Hitung dulu apakah saran itu mungkin (contoh: satu operator forklift tidak mungkin mengisi semua shift; sarankan menambah operator forklift berlisensi atau mengatur ulang jadwal). Jangan menyarankan sesuatu yang secara hitungan mustahil.
 - Teruskan ID/kode (SKU, rak, pesanan) PERSIS seperti ditulis pengguna ke alat; jangan menebak atau menormalkannya sendiri. Biarkan validasi alat yang menilai, lalu ikuti `saran` bila alat menolaknya."""
+
+
+ARGUMEN_ALASAN = "alasan"
+_PROPERTI_ALASAN = {
+    "type": "string",
+    "description": "Wajib. Satu kalimat singkat: kenapa alat ini dipanggil sekarang.",
+}
+
+
+def tambah_alasan(schema: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Salinan skema alat dengan argumen wajib `alasan` sebagai properti pertama."""
+    skema = dict(schema or {})
+    skema.setdefault("type", "object")
+    properti = {ARGUMEN_ALASAN: dict(_PROPERTI_ALASAN)}
+    properti.update(skema.get("properties") or {})
+    skema["properties"] = properti
+    skema["required"] = [ARGUMEN_ALASAN] + [
+        k for k in (skema.get("required") or []) if k != ARGUMEN_ALASAN
+    ]
+    return skema
+
+
+def _punya_alasan_sendiri(tool: Any) -> bool:
+    skema = getattr(tool, "inputSchema", None) or {}
+    return ARGUMEN_ALASAN in (skema.get("properties") or {})
 
 
 CARI_DOKUMEN_DECLARATION = types.FunctionDeclaration(
@@ -95,7 +121,7 @@ CARI_DOKUMEN_DECLARATION = types.FunctionDeclaration(
         "(vektor + BM25). Mengembalikan potongan teks beserta doc_id, judul, bab, "
         "top_similarity, dan sinyal di_bawah_ambang."
     ),
-    parameters_json_schema={
+    parameters_json_schema=tambah_alasan({
         "type": "object",
         "properties": {
             "kueri": {
@@ -114,7 +140,7 @@ CARI_DOKUMEN_DECLARATION = types.FunctionDeclaration(
             },
         },
         "required": ["kueri"],
-    },
+    }),
 )
 
 
@@ -152,6 +178,8 @@ class AgentResult:
 def _mcp_tool_to_declaration(tool: Any) -> types.FunctionDeclaration:
     """Mengonversi objek mcp.types.Tool menjadi Gemini FunctionDeclaration."""
     schema = getattr(tool, "inputSchema", None) or {"type": "object", "properties": {}}
+    if not _punya_alasan_sendiri(tool):
+        schema = tambah_alasan(schema)
     return types.FunctionDeclaration(
         name=tool.name,
         description=getattr(tool, "description", "") or "",
@@ -320,6 +348,10 @@ async def run_agent_async(
                 _mcp_tool_to_declaration(t) for t in mcp_tools
             ]
             gemini_tools = [types.Tool(function_declarations=declarations)]
+            # Alat yang `alasan`-nya kita sisipkan; dibuang sebelum alat dijalankan.
+            alat_beralasan = {"cari_dokumen"} | {
+                t.name for t in mcp_tools if not _punya_alasan_sendiri(t)
+            }
 
             contents: List[types.Content] = [
                 types.Content(role="user", parts=[types.Part.from_text(text=question)])
@@ -380,7 +412,12 @@ async def run_agent_async(
                 ) or None
                 fn_response_parts: List[types.Part] = []
                 for call in resp.tool_calls:
-                    args_key = json.dumps(call.args, sort_keys=True, ensure_ascii=False)
+                    args = dict(call.args)
+                    alasan = None
+                    if call.name in alat_beralasan:
+                        mentah = args.pop(ARGUMEN_ALASAN, None)
+                        alasan = _bersihkan_thought(mentah) if isinstance(mentah, str) else None
+                    args_key = json.dumps(args, sort_keys=True, ensure_ascii=False)
                     call_sig = (call.name, args_key)
 
                     if call_sig in seen_calls:
@@ -404,7 +441,7 @@ async def run_agent_async(
                                 tools_used.append(call.name)
                             if rag_below_threshold_pending:
                                 reformulations_used += 1
-                            obs = _jalankan_cari_dokumen(rag_fn, call.args)
+                            obs = _jalankan_cari_dokumen(rag_fn, args)
                             if "di_bawah_ambang" in obs:
                                 rag_below_threshold_pending = bool(obs["di_bawah_ambang"])
                             retrieved_chunks.extend(obs.get("potongan", []))
@@ -427,7 +464,7 @@ async def run_agent_async(
                                 mcp_retries_used[call.name] = mcp_retries_used.get(call.name, 0) + 1
                             try:
                                 raw_res = await mcp_client.call_tool(
-                                    call.name, call.args, raise_on_error=False
+                                    call.name, args, raise_on_error=False
                                 )
                                 obs = _extract_mcp_result(raw_res)
                             except Exception as exc:
@@ -444,9 +481,9 @@ async def run_agent_async(
                     trace.append(
                         TraceStep(
                             step=step_num,
-                            thought=thought,
+                            thought="\n".join(t for t in (thought, alasan) if t) or None,
                             action=call.name,
-                            action_input=call.args,
+                            action_input=args,
                             observation=obs,
                         )
                     )

@@ -583,11 +583,10 @@ def test_refusal_setelah_alat_mcp_sukses_tidak_memicu_pengaman():
 
 # --- Thought eksplisit (ReAct) dan kepatuhan kebijakan -----------------------
 
-def test_prompt_mewajibkan_thought_sebelum_setiap_aksi():
+def test_prompt_mewajibkan_argumen_alasan_pada_setiap_alat():
     prompt = agent_core.build_system_prompt()
-    assert 'Sebelum SETIAP pemanggilan alat, Anda WAJIB menulis satu kalimat singkat berawalan "Thought: "' in prompt
-    assert "pada giliran yang sama dengan pemanggilan alatnya" in prompt
-    assert 'Jangan menulis "Thought:" pada jawaban akhir' in prompt
+    assert "argumen `alasan` yang WAJIB diisi pada SETIAP panggilan" in prompt
+    assert "`cari_dokumen` dan semua alat MCP" in prompt
 
 
 def test_teks_sebelum_aksi_tercatat_sebagai_thought_tanpa_ringkasan_bawaan():
@@ -660,3 +659,158 @@ def test_alur_kepatuhan_kebijakan_memakai_dokumen_dan_alat_dengan_sitasi():
     assert res.tools_used == ["cari_dokumen", "cek_stok"]
     assert res.citations_valid is True
     assert [s.thought for s in res.trace[:2]] == ["Cari kebijakan jadwal dulu.", "Periksa datanya dengan alat."]
+
+
+# --- Argumen wajib `alasan` pada setiap alat ---------------------------------
+
+def _deklarasi(mcp=None, rag_fn=_fake_rag):
+    """Deklarasi alat yang dikirim agen ke LLM (satu panggilan generate)."""
+    ditangkap = []
+
+    def skrip(contents, tools, system_prompt):
+        ditangkap.extend(tools[0].function_declarations)
+        return LLMResponse(text="Selesai.")
+
+    agent_core.run_agent("tanya", FakeLLM(skrip), mcp_target=mcp or _make_test_mcp(), rag_fn=rag_fn)
+    return {d.name: d.parameters_json_schema for d in ditangkap}
+
+
+def test_alasan_ada_di_skema_cari_dokumen_dan_alat_mcp_sebagai_properti_pertama_dan_wajib():
+    skema = _deklarasi()
+    assert set(skema) == {"cari_dokumen", "cek_stok"}
+    for nama, sk in skema.items():
+        assert next(iter(sk["properties"])) == "alasan", nama
+        assert sk["properties"]["alasan"]["type"] == "string"
+        assert sk["required"][0] == "alasan", nama
+    assert "kueri" in skema["cari_dokumen"]["required"] and "sku" in skema["cek_stok"]["required"]
+
+
+def test_alasan_ada_di_skema_semua_10_alat_server_asli(tmp_path: Path):
+    transport = agent_core.PythonStdioTransport(
+        agent_core.DEFAULT_MCP_SERVER_PATH, args=["--db", str(tmp_path / "gudang.db")],
+        keep_alive=False)
+    skema = _deklarasi(mcp=transport)
+    assert len(skema) == 10
+    for nama, sk in skema.items():
+        assert next(iter(sk["properties"])) == "alasan", nama
+        assert sk["required"][0] == "alasan", nama
+
+
+def test_skema_asli_alat_tidak_diubah_in_place():
+    mcp = _make_test_mcp()
+    _deklarasi(mcp=mcp)
+    _deklarasi(mcp=mcp)  # panggilan kedua tidak boleh melihat `alasan` ganda
+    assert list(agent_core.CARI_DOKUMEN_DECLARATION.parameters_json_schema["required"]).count("alasan") == 1
+
+
+def test_alasan_dicatat_sebagai_thought_dan_tidak_diteruskan_ke_alat():
+    diterima = []
+
+    def rag_catat(**kw):
+        diterima.append(kw)
+        return _fake_rag(**kw)
+
+    res = _tanya([
+        LLMResponse(tool_calls=[ToolCall(name="cari_dokumen", args={
+            "alasan": "Saya perlu aturan suhu penyimpanan.", "kueri": "suhu rantai dingin"})]),
+        LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={
+            "alasan": "Saya perlu stok terkini.", "sku": "SKU-001"})]),
+        LLMResponse(text="Suhu 2-8 derajat Celsius [SOP-03, Bab 2]; stok 42."),
+    ], rag_fn=rag_catat)
+
+    assert diterima == [{"kueri": "suhu rantai dingin"}]
+    assert [s.thought for s in res.trace] == [
+        "Saya perlu aturan suhu penyimpanan.", "Saya perlu stok terkini."]
+    assert res.trace[0].action_input == {"kueri": "suhu rantai dingin"}
+    assert res.trace[1].action_input == {"sku": "SKU-001"}
+    # Validasi argumen MCP tidak terpicu: alat berjalan normal.
+    assert res.trace[0].observation["di_bawah_ambang"] is False
+    assert res.trace[1].observation["ok"] is True and res.trace[1].observation["stok"] == 42
+
+
+def test_alasan_diteruskan_ke_server_mcp_asli_tanpa_galat(tmp_path: Path):
+    transport = agent_core.PythonStdioTransport(
+        agent_core.DEFAULT_MCP_SERVER_PATH, args=["--db", str(tmp_path / "gudang.db")],
+        keep_alive=False)
+    res = _tanya([
+        LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={
+            "alasan": "Saya perlu stok SKU-M003.", "sku": "SKU-M003"})]),
+        LLMResponse(text="Selesai."),
+    ], mcp_target=transport)
+    assert res.trace[0].observation["ok"] is True
+    assert res.trace[0].thought == "Saya perlu stok SKU-M003."
+    assert res.trace[0].action_input == {"sku": "SKU-M003"}
+
+
+def test_alasan_digabung_dengan_thought_bawaan_dan_teks():
+    res = _tanya([
+        LLMResponse(thought="Ringkasan bawaan.", text="Thought: Teks sebelum aksi.",
+                    tool_calls=[ToolCall(name="cek_stok", args={
+                        "alasan": "Alasan lewat argumen.", "sku": "SKU-001"})]),
+        LLMResponse(text="Selesai."),
+    ])
+    assert res.trace[0].thought == "Ringkasan bawaan.\nTeks sebelum aksi.\nAlasan lewat argumen."
+
+
+def test_alasan_tidak_memengaruhi_deteksi_duplikat():
+    res = _tanya([
+        LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={"alasan": "Alasan A.", "sku": "SKU-001"})]),
+        LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={"alasan": "Alasan B.", "sku": "SKU-001"})]),
+        LLMResponse(text="Stok 42."),
+    ])
+    obs = res.trace[1].observation
+    assert obs["ok"] is False and obs["kode"] == "PANGGILAN_DUPLIKAT"
+    assert res.trace[1].thought == "Alasan B."  # alasan tetap tercatat meski ditolak
+
+
+def test_alat_tetap_jalan_bila_alasan_tidak_diisi():
+    res = _tanya([
+        LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={"sku": "SKU-001"})]),
+        LLMResponse(tool_calls=[ToolCall(name="cari_dokumen", args={"kueri": "suhu rantai dingin"})]),
+        LLMResponse(text="Stok 42; suhu 2-8 derajat Celsius [SOP-03, Bab 2]."),
+    ])
+    assert [s.observation.get("ok", True) for s in res.trace] == [True, True]
+    assert res.trace[0].observation["stok"] == 42
+    assert [s.thought for s in res.trace] == [None, None]
+    assert res.stopped_reason == "final_answer"
+
+
+@pytest.mark.parametrize("nilai", ["", "   ", None, 123, ["x"]])
+def test_alasan_kosong_atau_bertipe_salah_tidak_menggagalkan_alat(nilai):
+    res = _tanya([
+        LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={"alasan": nilai, "sku": "SKU-001"})]),
+        LLMResponse(text="Stok 42."),
+    ])
+    assert res.trace[0].observation["ok"] is True
+    assert res.trace[0].thought is None
+    assert res.trace[0].action_input == {"sku": "SKU-001"}
+
+
+def test_alat_yang_punya_argumen_alasan_sendiri_tidak_diubah():
+    mcp = FastMCP("test-alasan-sendiri")
+    diterima = []
+
+    @mcp.tool()
+    def usul(alasan: str) -> Dict[str, Any]:
+        """Alat dengan argumen alasan miliknya sendiri."""
+        diterima.append(alasan)
+        return {"ok": True, "alasan_diterima": alasan}
+
+    skema = _deklarasi(mcp=mcp)["usul"]
+    assert skema["required"] == ["alasan"]
+    assert "Wajib. Satu kalimat singkat" not in json.dumps(skema)
+
+    res = _tanya([
+        LLMResponse(tool_calls=[ToolCall(name="usul", args={"alasan": "Nilai milik alat."})]),
+        LLMResponse(text="Selesai."),
+    ], mcp_target=mcp)
+    assert diterima == ["Nilai milik alat."]
+    assert res.trace[0].action_input == {"alasan": "Nilai milik alat."}
+    assert res.trace[0].thought is None
+
+
+def test_prompt_perbaikan_terdekat_dan_larangan_menambah_istilah():
+    prompt = agent_core.build_system_prompt()
+    assert "perbaikan yang TERDEKAT dengan permintaan pengguna" in prompt
+    assert "3 staf per shift tidak layak, coba 2 staf, bukan langsung 1" in prompt
+    assert "Jangan menambah istilah, singkatan, atau rincian yang tidak ada di potongan dokumen" in prompt
