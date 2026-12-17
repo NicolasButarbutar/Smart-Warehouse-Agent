@@ -39,15 +39,33 @@ def main() -> int:
     asli = llm._client.models.generate_content_stream
     permintaan = []
 
-    def hitung(**kw):  # menghitung permintaan nyata ke API dan memeriksa tanda tangan pemikiran
+    def hitung(**kw):  # menghitung permintaan nyata ke API, memeriksa tanda tangan pemikiran, dan mengukur waktu
         bagian_model = [p for c in kw["contents"] if c.role == "model" for p in c.parts]
-        permintaan.append({"contents": len(kw["contents"]), "function_call": sum(1 for p in bagian_model if p.function_call),
-                           "thought_signature": sum(1 for p in bagian_model if p.thought_signature)})
-        return asli(**kw)
+        catatan = {"contents": len(kw["contents"]), "function_call": sum(1 for p in bagian_model if p.function_call),
+                   "thought_signature": sum(1 for p in bagian_model if p.thought_signature),
+                   "mulai_ms": round((time.perf_counter() - mulai) * 1000), "chunk_pertama_ms": None, "hasil": "?"}
+        permintaan.append(catatan)
+        awal = time.perf_counter()
+
+        def amati(aliran):
+            try:
+                for potongan in aliran:
+                    if catatan["chunk_pertama_ms"] is None:
+                        catatan["chunk_pertama_ms"] = round((time.perf_counter() - awal) * 1000)
+                    yield potongan
+                catatan["hasil"] = "berhasil"
+            except BaseException as exc:  # dicatat lalu dilempar ulang agar perilaku klien tidak berubah
+                catatan["hasil"] = f"GAGAL {type(exc).__name__} {getattr(exc, 'code', '')}".strip()
+                raise
+            finally:
+                catatan["selesai_ms"] = round((time.perf_counter() - awal) * 1000)
+                getattr(aliran, "close", lambda: None)()
+
+        return amati(asli(**kw))
 
     llm._client.models.generate_content_stream = hitung
     peristiwa = []
-    mulai = time.perf_counter()
+    mulai = time.perf_counter()  # semua waktu relatif terhadap awal ask()
     hasil = runtime.ask(pertanyaan, on_event=lambda e: peristiwa.append((round((time.perf_counter() - mulai) * 1000), e)))
     urut = []
     for _, e in peristiwa:
@@ -60,7 +78,15 @@ def main() -> int:
     print("\nURUTAN EVENT:", " -> ".join(j if n == 1 else f"{j} x{n}" for j, n in urut))
     print(f"PERMINTAAN KE API: {len(permintaan)}")
     for i, r in enumerate(permintaan, 1):
-        print(f"  #{i}: {r}")
+        print(f"  #{i}: mulai +{r['mulai_ms']} ms | chunk pertama setelah {r['chunk_pertama_ms']} ms | "
+              f"lama permintaan {r.get('selesai_ms')} ms | {r['hasil']} | contents={r['contents']} "
+              f"function_call={r['function_call']} thought_signature_dikirim_balik={r['thought_signature']}")
+    print("LINI MASA EVENT (ms sejak ask dimulai):")
+    for t, e in peristiwa:
+        if e["type"] == "answer_delta":
+            continue
+        rinci = {k: e[k] for k in ("action", "step", "duration_ms", "status") if k in e}
+        print(f"  +{t:>6}  {e['type']:<16} {rinci if rinci else ''}")
     print(f"answer_delta: {len(delta)} potongan; pertama pada {delta[0] if delta else None} ms; total {hasil.durasi_ms} ms")
     print("stopped_reason:", hasil.stopped_reason, "| model:", hasil.model, "| citations_valid:", hasil.citations_valid)
     print("alat:", hasil.tools_used, "| thought terisi per aksi:", [bool(s.thought) for s in hasil.trace if s.action])
