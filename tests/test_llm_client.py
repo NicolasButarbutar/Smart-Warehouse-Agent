@@ -388,3 +388,89 @@ def test_pembatalan_saat_menunggu_jeda_ulang_melempar_dibatalkan():
 
 def test_konstanta_retry_sesuai_spesifikasi():
     assert llm_client.BATAS_ULANG_JARINGAN == 2 and llm_client.JEDA_ULANG_JARINGAN == (2.0, 5.0)
+
+
+# --- Batas waktu per permintaan --------------------------------------------------------------
+
+class ReadTimeout(Exception):
+    """Meniru httpx.ReadTimeout (dikenali dari nama kelasnya)."""
+
+
+class ConnectTimeout(Exception):
+    pass
+
+
+def test_klien_memasang_batas_waktu_60_detik_lewat_httpoptions_resmi():
+    klien = GeminiClient(api_key="kunci-uji")
+    assert llm_client.BATAS_WAKTU_PERMINTAAN_DETIK == 60.0 and klien.batas_waktu_detik == 60.0
+    assert klien._client._api_client._http_options.timeout == 60000  # satuan milidetik
+    assert GeminiClient(api_key="kunci-uji", batas_waktu_detik=12.5)._client._api_client._http_options.timeout == 12500
+
+
+@pytest.mark.parametrize("galat", [ReadTimeout("read"), ConnectTimeout("connect"), TimeoutError()])
+def test_timeout_diklasifikasikan_koneksi_bermasalah_dan_dikenali_sebagai_timeout(galat):
+    assert klasifikasikan_galat(galat) == "KONEKSI_BERMASALAH"
+    assert llm_client.galat_timeout(galat) is True and galat_sementara(galat) is True
+
+
+@pytest.mark.parametrize("galat", [ReadError("putus"), RemoteProtocolError("x"), _api(503, "UNAVAILABLE"), RuntimeError("x")])
+def test_galat_selain_timeout_tidak_dianggap_timeout(galat):
+    assert llm_client.galat_timeout(galat) is False
+
+
+def test_timeout_dibungkus_tetap_dikenali():
+    try:
+        try:
+            raise ReadTimeout("lambat")
+        except ReadTimeout as asli:
+            raise RuntimeError("gagal") from asli
+    except RuntimeError as dibungkus:
+        assert llm_client.galat_timeout(dibungkus) is True
+
+
+def test_timeout_diulang_hanya_sekali_lalu_menyerah():
+    klien = _klien_gagal(ReadTimeout("t1"), ReadTimeout("t2"), _balasan("tidak tercapai"))
+    with pytest.raises(ReadTimeout, match="t2"):
+        _panggil(klien)
+    assert klien.dipanggil == 2 and klien.jeda == [2.0]   # satu ulang saja, bukan dua
+
+
+def test_timeout_sekali_lalu_berhasil():
+    klien = _klien_gagal(ReadTimeout("t1"), _balasan("pulih"))
+    assert _panggil(klien).text == "pulih" and klien.dipanggil == 2 and klien.jeda == [2.0]
+
+
+def test_galat_jaringan_lain_tetap_diulang_dua_kali_walau_sudah_ada_timeout():
+    klien = _klien_gagal(ReadTimeout("t1"), ReadError("putus"), _balasan("pulih"))
+    assert _panggil(klien).text == "pulih" and klien.dipanggil == 3 and klien.jeda == [2.0, 5.0]
+    klien2 = _klien_gagal(ReadError("a"), ReadError("b"), ReadError("c"), _balasan())
+    with pytest.raises(ReadError, match="c"):
+        _panggil(klien2)
+    assert klien2.dipanggil == 3  # batas dua kali ulang untuk galat jaringan biasa tidak berubah
+
+
+def test_timeout_saat_stream_membuang_draf_lalu_mengulang_sekali():
+    klien = GeminiClient(api_key="kunci-uji")
+    klien.jeda, urutan = [], []
+    klien._tidur = klien.jeda.append
+    percobaan = {"n": 0}
+
+    def stream(**_kw):
+        percobaan["n"] += 1
+        if percobaan["n"] == 1:
+            def macet():
+                yield _chunk(types.Part(text="Draf "))
+                raise ReadTimeout("tidak ada data selama 60 detik")
+            return macet()
+        return iter([_chunk(types.Part(text="Final."))])
+
+    klien._client.models.generate_content_stream = stream
+    hasil = klien.generate([], [], "sistem", on_delta=lambda t: urutan.append(t), on_reset=lambda: urutan.append("RESET"))
+    assert urutan == ["Draf ", "RESET", "Final."] and hasil.text == "Final."
+
+
+def test_kasus_terburuk_satu_panggilan_timeout_sekitar_dua_menit_di_bawah_batas_giliran():
+    import agent_runtime
+
+    terburuk = llm_client.BATAS_WAKTU_PERMINTAAN_DETIK * (1 + llm_client.BATAS_ULANG_TIMEOUT) + llm_client.JEDA_ULANG_JARINGAN[0]
+    assert 120 <= terburuk < 125 and terburuk < agent_runtime.BATAS_GILIRAN_DETIK

@@ -25,9 +25,18 @@ BATAS_ULANG_PANGGILAN_BOCOR = 2
 SUHU_ULANG = 0.3
 POLA_PANGGILAN_BOCOR = re.compile(r"\b(?:responsive_call|default_api)\b")
 
+# Batas waktu per permintaan (HttpOptions.timeout google-genai, satuan milidetik). Nilai ini diteruskan ke
+# httpx sebagai batas per-fase (menunggu data berikutnya) DAN dikirim sebagai header X-Server-Timeout yang
+# meminta server menghentikan permintaan setelah sebanyak itu; jadi satu permintaan tidak dapat menggantung
+# lebih lama dari ini, tetapi juga satu pembangkitan yang sah lebih panjang dari ini akan dipotong server.
+BATAS_WAKTU_PERMINTAAN_DETIK = 60.0
+
 # Galat jaringan sementara (putus di tengah, gagal tersambung, waktu habis, 503) diulang; kuota (429) TIDAK.
+# Waktu habis diulang paling banyak sekali supaya kasus terburuk satu panggilan sekitar dua kali batas waktu.
 BATAS_ULANG_JARINGAN = 2
+BATAS_ULANG_TIMEOUT = 1
 JEDA_ULANG_JARINGAN = (2.0, 5.0)  # detik sebelum percobaan ulang ke-1 dan ke-2
+_NAMA_TIMEOUT = {"ReadTimeout", "ConnectTimeout", "WriteTimeout", "PoolTimeout", "TimeoutException"}
 _NAMA_GALAT_JARINGAN = {
     "ReadError", "WriteError", "ConnectError", "CloseError", "RemoteProtocolError", "LocalProtocolError",
     "ProtocolError", "ConnectTimeout", "ReadTimeout", "WriteTimeout", "PoolTimeout", "TimeoutException",
@@ -44,6 +53,18 @@ def _galat_jaringan(exc: BaseException) -> bool:
         if isinstance(saat_ini, (ConnectionError, TimeoutError, socket.gaierror)):
             return True
         if any(k.__name__ in _NAMA_GALAT_JARINGAN for k in type(saat_ini).__mro__):
+            return True
+        saat_ini = saat_ini.__cause__ or saat_ini.__context__
+    return False
+
+
+def galat_timeout(exc: BaseException) -> bool:
+    """True bila penyebabnya waktu habis (batas waktu permintaan terlampaui), termasuk yang dibungkus."""
+    terlihat = set()
+    saat_ini: Optional[BaseException] = exc
+    while saat_ini is not None and id(saat_ini) not in terlihat:
+        terlihat.add(id(saat_ini))
+        if isinstance(saat_ini, TimeoutError) or any(k.__name__ in _NAMA_TIMEOUT for k in type(saat_ini).__mro__):
             return True
         saat_ini = saat_ini.__cause__ or saat_ini.__context__
     return False
@@ -154,7 +175,8 @@ class LLMClient(Protocol):
 class GeminiClient:
     """Klien Gemini dengan automatic function calling dimatikan."""
 
-    def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None) -> None:
+    def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None, *,
+                 batas_waktu_detik: float = BATAS_WAKTU_PERMINTAAN_DETIK) -> None:
         load_dotenv()
         key = api_key or os.getenv("GEMINI_API_KEY")
         if not key:
@@ -162,7 +184,9 @@ class GeminiClient:
                 "GEMINI_API_KEY tidak ditemukan di environment atau berkas .env."
             )
         self.model = model or os.getenv("GEMINI_MODEL") or DEFAULT_MODEL
-        self._client = genai.Client(api_key=key)
+        self.batas_waktu_detik = batas_waktu_detik
+        self._client = genai.Client(
+            api_key=key, http_options=types.HttpOptions(timeout=round(batas_waktu_detik * 1000)))
         self._tidur: Callable[[float], None] = time.sleep  # diganti pada pengujian
 
     def generate(
@@ -240,6 +264,7 @@ class GeminiClient:
         """Menjalankan panggilan API; galat jaringan sementara diulang maksimal BATAS_ULANG_JARINGAN kali
         dengan jeda JEDA_ULANG_JARINGAN. Kuota (429), kunci tidak valid, dan galat lain langsung dilempar.
         Bila delta sudah sempat dialirkan, on_reset dipanggil sebelum mengulang."""
+        timeout_terulang = 0
         for ke in range(BATAS_ULANG_JARINGAN + 1):
             try:
                 return panggil()
@@ -248,6 +273,10 @@ class GeminiClient:
             except Exception as exc:
                 if ke >= BATAS_ULANG_JARINGAN or not galat_sementara(exc):
                     raise
+                if galat_timeout(exc):
+                    if timeout_terulang >= BATAS_ULANG_TIMEOUT:
+                        raise
+                    timeout_terulang += 1
                 jeda = JEDA_ULANG_JARINGAN[min(ke, len(JEDA_ULANG_JARINGAN) - 1)]
                 log.warning("Panggilan model gagal sementara (%s: %s); ulang %d/%d setelah %.0f detik",
                             type(exc).__name__, exc, ke + 1, BATAS_ULANG_JARINGAN, jeda)

@@ -20,7 +20,7 @@ from google.genai import types
 
 import kb_tool
 from kb import config as kb_config
-from llm_client import GenerasiDibatalkan, LLMClient, LLMResponse, klasifikasikan_galat
+from llm_client import GenerasiDibatalkan, LLMClient, LLMResponse, galat_timeout, klasifikasikan_galat
 from mcp_server import galat
 
 log = logging.getLogger("gudang.agen")
@@ -83,6 +83,12 @@ PESAN_LLM = {
         "Periksa kunci API, kuota, dan koneksi, lalu ulangi pertanyaan.",
     ),
 }
+
+# Waktu habis tetap berkode detail KONEKSI_BERMASALAH, tetapi pesannya khusus (penyebab = "TIMEOUT").
+PESAN_LLM_TIMEOUT = (
+    "Maaf, layanan model bahasa terlalu lama merespons sehingga pertanyaan belum bisa dijawab.",
+    "Coba ajukan pertanyaan lagi sebentar lagi; bila terus terjadi, periksa koneksi internet Anda.",
+)
 
 CATATAN_RIWAYAT = """
 
@@ -482,10 +488,13 @@ def _minta_llm(
         kode_http = getattr(exc, "code", None)
         rincian = type(exc).__name__ + (f" {kode_http}" if kode_http else "")
         kode_detail = klasifikasikan_galat(exc)
-        pesan, saran = PESAN_LLM[kode_detail]
+        waktu_habis = kode_detail == "KONEKSI_BERMASALAH" and galat_timeout(exc)
+        pesan, saran = PESAN_LLM_TIMEOUT if waktu_habis else PESAN_LLM[kode_detail]
         observasi = galat("GALAT_LLM", pesan, saran)
         # kode_detail dan detail_teknis memungkinkan UI menampilkan saran yang tepat.
         observasi.update(kode_detail=kode_detail, detail_teknis=rincian)
+        if waktu_habis:
+            observasi["penyebab"] = "TIMEOUT"
         return None, observasi
 
 

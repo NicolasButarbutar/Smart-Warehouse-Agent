@@ -601,3 +601,30 @@ def test_semua_kode_detail_punya_pesan_dan_saran():
     assert set(agent_core.PESAN_LLM) == {"KUOTA_HABIS", "KONEKSI_BERMASALAH", "KUNCI_API_TIDAK_VALID",
                                          "LAYANAN_SIBUK", "MODEL_TIDAK_TERSEDIA", "GALAT_LAIN"}
     assert all(p.startswith("Maaf") and s for p, s in agent_core.PESAN_LLM.values())
+
+
+class ReadTimeout(Exception):
+    pass
+
+
+def test_timeout_model_berpesan_terlalu_lama_merespons_dengan_kode_detail_koneksi_bermasalah():
+    def macet(contents, tools, system_prompt):
+        raise ReadTimeout("The read operation timed out")
+
+    peristiwa, on_event = _rekam()
+    res, _ = _jalankan(macet, on_event=on_event)
+    pesan, saran = agent_core.PESAN_LLM_TIMEOUT
+    assert res.stopped_reason == "GALAT_LLM" and res.answer == pesan and "terlalu lama merespons" in res.answer
+    obs = res.trace[-1].observation
+    assert obs["kode_detail"] == "KONEKSI_BERMASALAH" and obs["penyebab"] == "TIMEOUT"
+    assert obs["pesan"] == pesan and obs["saran"] == saran and obs["detail_teknis"] == "ReadTimeout"
+    assert next(e for e in peristiwa if e["type"] == "answer_final")["error_detail"] == "KONEKSI_BERMASALAH"
+
+
+def test_putus_jaringan_biasa_tidak_berpesan_timeout():
+    def putus(contents, tools, system_prompt):
+        raise ConnectionResetError()
+
+    res, _ = _jalankan(putus)
+    assert res.answer == agent_core.PESAN_LLM["KONEKSI_BERMASALAH"][0]
+    assert "penyebab" not in res.trace[-1].observation
