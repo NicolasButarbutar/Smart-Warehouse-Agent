@@ -1,0 +1,409 @@
+"""Pengujian Gradio Blocks, chat_handler, antrean, keamanan HTML, dan interaksi tombol."""
+
+from __future__ import annotations
+
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+import gradio as gr
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+
+import agent_core  # noqa: E402
+from ui.app_builder import APP_JS, build_blocks, chat_handler  # noqa: E402
+
+
+POTONGAN_CONTOH = {
+    "doc_id": "SOP-03",
+    "judul": "SOP Rantai Dingin",
+    "bab": "2. Ketentuan Suhu Penyimpanan",
+    "chunk_id": "SOP-03_2",
+    "teks": "Suhu 2-8 C.",
+    "similarity": 0.88,
+}
+
+
+class _FakeRuntime:
+    """Tiruan AgentRuntime memakai skema status() dan event agent_core yang sesungguhnya."""
+
+    def __init__(
+        self,
+        *,
+        siap: bool = True,
+        kunci_tersedia: bool = False,
+        mode: str = "demo",
+        model: str = "demo (FakeLLM)",
+        ask_fn: Optional[Callable[..., agent_core.AgentResult]] = None,
+    ) -> None:
+        self._siap = siap
+        self._kunci_tersedia = kunci_tersedia
+        self._mode = mode
+        self._model = model
+        self._ask_fn = ask_fn
+        self._lock = threading.Lock()
+        self.calls: List[Dict[str, Any]] = []
+
+    def status(self) -> Dict[str, Any]:
+        return {
+            "runtime": {
+                "status": "berjalan",
+                "sejak": "2026-12-17T09:00:00+00:00",
+                "siap": self._siap,
+                "sedang_menjawab": self._lock.locked(),
+            },
+            "mcp": {"status": "connected", "tools": ["cek_stok"], "count": 9, "sejak": "2026-12-17T09:00:00+00:00"},
+            "kb": {"status": "siap" if self._siap else "memuat", "jumlah_dokumen": 18, "jumlah_chunk": 245, "model_embedding": "mpnet"},
+            "llm": {"mode": self._mode, "model": self._model, "kunci_tersedia": self._kunci_tersedia},
+            "alat": {},
+            "startup_ms": {},
+        }
+
+    def ask(
+        self,
+        question: str,
+        *,
+        history: Optional[List[Dict[str, Any]]] = None,
+        prior_chunks: Optional[List[Dict[str, Any]]] = None,
+        on_event: Any = None,
+        cancel_event: Optional[threading.Event] = None,
+        llm: Any = None,
+    ) -> agent_core.AgentResult:
+        with self._lock:
+            self.calls.append({"question": question, "history": list(history or []), "prior_chunks": list(prior_chunks or [])})
+            if self._ask_fn is not None:
+                return self._ask_fn(
+                    question,
+                    history=history,
+                    prior_chunks=prior_chunks,
+                    on_event=on_event,
+                    cancel_event=cancel_event,
+                    llm=llm,
+                )
+            if cancel_event and cancel_event.is_set():
+                return agent_core.AgentResult(
+                    question=question,
+                    answer=agent_core.PESAN_GALAT["DIBATALKAN"],
+                    stopped_reason="DIBATALKAN",
+                )
+            if on_event:
+                on_event({"type": "run_start", "question": question, "model": self._model})
+                on_event({"type": "step_start", "step": 1, "max_steps": 8})
+                on_event({"type": "thought", "step": 1, "text": "Cari SOP."})
+                on_event({"type": "tool_start", "step": 1, "action": "cari_dokumen", "action_input": {"kueri": question}, "reason": "Cari SOP."})
+                on_event({
+                    "type": "tool_end",
+                    "step": 1,
+                    "action": "cari_dokumen",
+                    "action_input": {"kueri": question},
+                    "observation": {"potongan": [dict(POTONGAN_CONTOH)]},
+                    "ok": True,
+                    "duration_ms": 10,
+                })
+                on_event({"type": "answer_delta", "text": "Berdasarkan SOP, "})
+                on_event({"type": "answer_checking", "text": "Berdasarkan SOP, suhu 2–8 °C [SOP-03, 2. Ketentuan Suhu Penyimpanan]."})
+            ans = "Berdasarkan SOP, suhu 2–8 °C [SOP-03, 2. Ketentuan Suhu Penyimpanan]."
+            if on_event:
+                on_event({"type": "answer_final", "text": ans, "citations_valid": True, "citation_issues": [], "stopped_reason": "final_answer"})
+                on_event({"type": "run_end", "stopped_reason": "final_answer"})
+            return agent_core.AgentResult(
+                question=question,
+                answer=ans,
+                trace=[
+                    agent_core.TraceStep(
+                        step=1,
+                        thought="Cari SOP.",
+                        action="cari_dokumen",
+                        action_input={"kueri": question},
+                        observation={"potongan": [dict(POTONGAN_CONTOH)]},
+                        durasi_ms=10,
+                    )
+                ],
+                tools_used=["cari_dokumen"],
+                citations_valid=True,
+                stopped_reason="final_answer",
+                retrieved_chunks=[dict(POTONGAN_CONTOH)],
+            )
+
+    def simpan_transkrip(self, result: agent_core.AgentResult, sesi_id: str) -> None:
+        return None
+
+
+def _cari_fn(demo: gr.Blocks, api_name: str):
+    for fn in demo.fns.values():
+        if fn.api_name == api_name:
+            return fn.fn
+    raise AssertionError(f"Endpoint {api_name!r} tidak ditemukan")
+
+
+def test_build_blocks_without_launch():
+    demo = build_blocks(_FakeRuntime(siap=True))
+    assert demo is not None
+    assert demo.title == "Smart Warehouse Agent"
+
+
+def test_build_blocks_locks_input_when_not_ready_and_unlocks_on_tick():
+    rt = _FakeRuntime(siap=False)
+    demo = build_blocks(rt)
+    textboxes = [c for c in demo.blocks.values() if c.__class__.__name__ == "Textbox"]
+    kirim_btns = [c for c in demo.blocks.values() if c.__class__.__name__ == "Button" and getattr(c, "value", None) == "Kirim"]
+    assert textboxes and textboxes[0].interactive is False
+    assert kirim_btns and kirim_btns[0].interactive is False
+
+    tick_fn = _cari_fn(demo, "status_sistem")
+    _, _, banner_upd, msg_upd, btn_upd = tick_fn()
+    assert banner_upd["visible"] is True
+    assert msg_upd["interactive"] is False and btn_upd["interactive"] is False
+
+    rt._siap = True
+    header_html, _, banner_upd2, msg_upd2, btn_upd2 = tick_fn()
+    assert "🟢 Siap" in header_html
+    assert banner_upd2["visible"] is False
+    assert msg_upd2["interactive"] is True and btn_upd2["interactive"] is True
+
+
+def test_mode_gemini_nonaktif_bila_kunci_tidak_ada():
+    demo_tanpa_kunci = build_blocks(_FakeRuntime(kunci_tersedia=False))
+    radios = [c for c in demo_tanpa_kunci.blocks.values() if c.__class__.__name__ == "Radio"]
+    assert len(radios) == 1
+    r = radios[0]
+    pilihan = [c[0] if isinstance(c, tuple) else c for c in r.choices]
+    assert pilihan == ["Demo"]
+    assert r.value == "Demo"
+    assert r.interactive is False
+    assert "nonaktif" in (r.label or "").lower()
+
+    demo_dengan_kunci = build_blocks(_FakeRuntime(kunci_tersedia=True, mode="gemini"))
+    r2 = [c for c in demo_dengan_kunci.blocks.values() if c.__class__.__name__ == "Radio"][0]
+    pilihan2 = [c[0] if isinstance(c, tuple) else c for c in r2.choices]
+    assert pilihan2 == ["Gemini", "Demo"]
+    assert r2.value == "Gemini"
+    assert r2.interactive is True
+
+
+def test_chat_handler_runtime_belum_siap_terkunci_dan_pesan_jelas():
+    rt = _FakeRuntime(siap=False)
+    outputs = list(chat_handler("Cek stok", [], [], [], "sesi-1", rt))
+    assert len(outputs) == 1
+    msgs, _, hs, pc, upd_msg, upd_kirim, upd_stop = outputs[0]
+    assert "masih disiapkan" in msgs[-1].content.lower()
+    assert "GALAT_RUNTIME" in msgs[-1].content
+    assert hs == [] and pc == []
+    assert upd_msg["interactive"] is False
+    assert upd_kirim["interactive"] is False
+    assert upd_stop["interactive"] is False
+    assert rt.calls == []
+
+
+def test_chat_handler_streaming_history_and_gradio_postprocess():
+    runtime = _FakeRuntime()
+    outputs = list(chat_handler("Apa aturan suhu rantai dingin?", [], [], [], "sesi-1", runtime))
+    assert len(outputs) >= 3
+    # Pastikan status akhir valid terhadap Pydantic schema gr.Chatbot.postprocess
+    bot = gr.Chatbot(sanitize_html=True, render_markdown=True)
+    for step_out in outputs:
+        processed = bot.postprocess(step_out[0])
+        assert processed is not None
+
+    last_chat, sumber_html, history, prior_chunks, *_ = outputs[-1]
+    assert len(history) == 2
+    assert history[0]["role"] == "user"
+    assert "SOP-03" in history[1]["content"]
+    assert 'href="#sumber-1"' in last_chat[-1].content
+    assert 'id="sumber-1"' in sumber_html
+    assert "dikutip" in sumber_html
+    assert len(prior_chunks) == 1
+
+    outputs2 = list(chat_handler("Lalu bagaimana?", last_chat, history, prior_chunks, "sesi-1", runtime))
+    _, _, history2, _, *_ = outputs2[-1]
+    assert len(history2) == 4
+
+
+def test_chat_handler_antrean_saat_runtime_sibuk():
+    """BUG antrean: status()['runtime']['sedang_menjawab'] True -> 'menunggu antrean…', lalu tetap selesai."""
+    sedang_jalan = threading.Event()
+    lepas_giliran = threading.Event()
+
+    def ask_lambat(question, **kw):
+        if question == "Pertanyaan pertama":
+            sedang_jalan.set()
+            lepas_giliran.wait(timeout=5.0)
+        return agent_core.AgentResult(
+            question=question,
+            answer=f"Jawaban untuk {question}.",
+            stopped_reason="final_answer",
+        )
+
+    runtime = _FakeRuntime(ask_fn=ask_lambat)
+    t1 = threading.Thread(target=lambda: runtime.ask("Pertanyaan pertama"), daemon=True)
+    t1.start()
+    assert sedang_jalan.wait(timeout=3.0)
+    assert runtime.status()["runtime"]["sedang_menjawab"] is True
+
+    gen = chat_handler("Pertanyaan kedua", [], [], [], "sesi-antre", runtime)
+    pertama = next(gen)
+    teks_awal = " ".join(m.content for m in pertama[0] if isinstance(m.content, str))
+    assert "menunggu antrean…" in teks_awal
+
+    lepas_giliran.set()
+    t1.join(timeout=5.0)
+    sisa = list(gen)
+    assert sisa
+    chat_akhir = sisa[-1][0]
+    assert "Jawaban untuk Pertanyaan kedua." in chat_akhir[-1].content
+
+
+@pytest.mark.parametrize("bad_input", ["", "   \n\t ", "x" * 2001])
+def test_chat_handler_invalid_input_rejected(bad_input):
+    runtime = _FakeRuntime()
+    outputs = list(chat_handler(bad_input, [], [], [], "sesi-1", runtime))
+    assert len(outputs) == 1
+    assert outputs[0][0] == []
+    assert outputs[0][2] == []
+    assert runtime.calls == []
+
+
+@pytest.mark.parametrize("kode_detail,timeout_flag", [
+    ("KUOTA_HABIS", False),
+    ("KONEKSI_BERMASALAH", False),
+    ("KUNCI_API_TIDAK_VALID", False),
+    ("LAYANAN_SIBUK", False),
+    ("MODEL_TIDAK_TERSEDIA", False),
+    ("GALAT_LAIN", False),
+    ("KONEKSI_BERMASALAH", True),
+])
+def test_chat_handler_pesan_galat_tiap_kode_detail(kode_detail, timeout_flag):
+    pesan, saran = agent_core.PESAN_LLM_TIMEOUT if timeout_flag else agent_core.PESAN_LLM[kode_detail]
+    obs = {"ok": False, "kode": "GALAT_LLM", "pesan": pesan, "saran": saran, "kode_detail": kode_detail}
+    if timeout_flag:
+        obs["penyebab"] = "TIMEOUT"
+
+    def ask_galat(question, **kw):
+        return agent_core.AgentResult(
+            question=question,
+            answer=pesan,
+            trace=[agent_core.TraceStep(step=1, thought=None, observation=obs)],
+            stopped_reason="GALAT_LLM",
+        )
+
+    runtime = _FakeRuntime(ask_fn=ask_galat)
+    outputs = list(chat_handler("Cek stok", [], [], [], "sesi-err", runtime))
+    last_chat, _, history, _, *_ = outputs[-1]
+    isi = last_chat[-1].content
+    assert kode_detail in isi
+    if timeout_flag:
+        assert "TIMEOUT" in isi
+    assert pesan in isi
+    assert saran in isi
+    assert history == []
+
+
+def test_chat_handler_stop_di_tengah_lalu_giliran_berikutnya_normal():
+    cancel_ev = threading.Event()
+    mode = {"batal": True}
+
+    def ask_stop(question, *, on_event=None, cancel_event=None, **kw):
+        if mode["batal"]:
+            if on_event:
+                on_event({"type": "step_start", "step": 1, "max_steps": 8})
+                on_event({"type": "answer_delta", "text": "Draf terpotong..."})
+                cancel_event.set()
+                on_event({"type": "answer_reset", "reason": "dibatalkan"})
+                on_event({"type": "answer_final", "text": agent_core.PESAN_GALAT["DIBATALKAN"], "stopped_reason": "DIBATALKAN"})
+                on_event({"type": "run_end", "stopped_reason": "DIBATALKAN"})
+            return agent_core.AgentResult(
+                question=question,
+                answer=agent_core.PESAN_GALAT["DIBATALKAN"],
+                stopped_reason="DIBATALKAN",
+            )
+        return agent_core.AgentResult(
+            question=question,
+            answer="Stok SKU-M003 adalah 100 unit.",
+            stopped_reason="final_answer",
+        )
+
+    rt = _FakeRuntime(ask_fn=ask_stop)
+    out_stop = list(chat_handler("Pertanyaan 1", [], [], [], "sesi-stop", rt, cancel_ev))
+    chat_stop, _, hist_stop, _, *_ = out_stop[-1]
+    assert "DIBATALKAN" in chat_stop[-1].content
+    assert "dihentikan" in chat_stop[-1].content.lower()
+    assert hist_stop == []
+
+    mode["batal"] = False
+    out_next = list(chat_handler("Pertanyaan 2", chat_stop, hist_stop, [], "sesi-stop", rt, cancel_ev))
+    chat_next, _, hist_next, _, *_ = out_next[-1]
+    assert "Stok SKU-M003 adalah 100 unit." in chat_next[-1].content
+    assert len(hist_next) == 2
+
+
+def test_chat_handler_teks_berbahaya_disanitasi():
+    def ask_xss(question, **kw):
+        return agent_core.AgentResult(
+            question=question,
+            answer='Suhu 2-8 C [SOP-03, 2. Ketentuan Suhu Penyimpanan] <script>alert(1)</script> <img src=x onerror=alert(2)>',
+            stopped_reason="final_answer",
+            retrieved_chunks=[dict(POTONGAN_CONTOH)],
+        )
+
+    rt = _FakeRuntime(ask_fn=ask_xss)
+    outputs = list(chat_handler("Cek XSS", [], [], [], "sesi-xss", rt))
+    final_msg = outputs[-1][0][-1].content
+    assert "<script" not in final_msg
+    assert "<img" not in final_msg
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in final_msg
+    assert 'href="#sumber-1"' in final_msg
+
+
+def test_app_js_dan_chatbot_sanitasi():
+    demo = build_blocks(_FakeRuntime())
+    chatbots = [c for c in demo.blocks.values() if c.__class__.__name__ == "Chatbot"]
+    assert chatbots and chatbots[0].sanitize_html is True
+    assert "href.match" in APP_JS and "#sumber-" in APP_JS
+    assert "Sumber Dokumen" in APP_JS and "tab-sumber" in APP_JS
+    assert "swa-highlight" in APP_JS and "scrollIntoView" in APP_JS
+
+
+def test_ulangi_mengganti_giliran_lama():
+    counter = {"n": 0}
+
+    def ask_u(question, **kw):
+        counter["n"] += 1
+        return agent_core.AgentResult(
+            question=question,
+            answer=f"Jawaban versi #{counter['n']}.",
+            stopped_reason="final_answer",
+        )
+
+    rt = _FakeRuntime(ask_fn=ask_u)
+    demo = build_blocks(rt)
+    kirim_fn = _cari_fn(demo, "kirim")
+    ulangi_fn = _cari_fn(demo, "ulangi")
+
+    out1 = list(kirim_fn("Berapa stok SKU-M003?", [], [], [], "sesi-u", "Demo"))[-1]
+    ch1, _, hs1, pc1, *_ = out1
+    assert len(hs1) == 2 and "Jawaban versi #1." in ch1[-1].content
+
+    out2 = list(ulangi_fn(hs1, ch1, pc1, "sesi-u", "Demo"))[-1]
+    ch2, _, hs2, _, *_ = out2
+    assert len(hs2) == 2
+    assert len(ch2) == 3  # 1 user + 1 jejak + 1 assistant
+    assert "Jawaban versi #2." in ch2[-1].content
+    assert "Jawaban versi #1." not in ch2[-1].content
+
+
+def test_percakapan_baru_mengosongkan_state():
+    rt = _FakeRuntime()
+    demo = build_blocks(rt)
+    baru_fn = _cari_fn(demo, "baru")
+    ch, sumber, hs, pc, sid = baru_fn()
+    assert ch == []
+    assert "Belum ada sumber dokumen" in sumber
+    assert hs == []
+    assert pc == []
+    assert isinstance(sid, str) and len(sid) >= 16
+    _, _, _, _, sid2 = baru_fn()
+    assert sid2 != sid
