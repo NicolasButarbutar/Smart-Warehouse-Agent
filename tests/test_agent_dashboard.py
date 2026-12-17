@@ -541,3 +541,63 @@ def test_panggilan_model_berjalan_di_thread_pekerja_bukan_thread_event_loop():
 
     assert asyncio.run(jalan()).stopped_reason == "final_answer"
     assert thread_model["id"] != thread_loop["id"]
+
+
+# --- Galat model bahasa: pesan awam dan kode detail -----------------------------------------
+
+from google.genai import errors as genai_errors  # noqa: E402
+
+
+class ReadError(Exception):
+    pass
+
+
+def _api(kode: int, status: str, pesan: str = "pesan"):
+    kelas = genai_errors.ClientError if kode < 500 else genai_errors.ServerError
+    return kelas(kode, {"error": {"code": kode, "message": pesan, "status": status}})
+
+
+@pytest.mark.parametrize("galat,kode,kata_kunci", [
+    (_api(429, "RESOURCE_EXHAUSTED"), "KUOTA_HABIS", "kuota"),
+    (ReadError("An established connection was aborted"), "KONEKSI_BERMASALAH", "koneksi internet"),
+    (_api(403, "PERMISSION_DENIED"), "KUNCI_API_TIDAK_VALID", "kunci API"),
+    (_api(503, "UNAVAILABLE"), "LAYANAN_SIBUK", "sibuk"),
+    (_api(404, "NOT_FOUND"), "MODEL_TIDAK_TERSEDIA", "tidak tersedia"),
+])
+def test_galat_llm_dibedakan_dalam_bahasa_awam_dengan_kode_detail(galat, kode, kata_kunci):
+    def rusak(contents, tools, system_prompt):
+        raise galat
+
+    peristiwa, on_event = _rekam()
+    res, _ = _jalankan(rusak, on_event=on_event)
+    pesan, saran = agent_core.PESAN_LLM[kode]
+    assert res.stopped_reason == "GALAT_LLM" and res.answer == pesan and kata_kunci in res.answer
+    obs = res.trace[-1].observation
+    assert obs["ok"] is False and obs["kode"] == "GALAT_LLM" and obs["kode_detail"] == kode
+    assert obs["pesan"] == pesan and obs["saran"] == saran
+    assert obs["detail_teknis"].startswith(type(galat).__name__)
+    akhir = next(e for e in peristiwa if e["type"] == "answer_final")
+    assert akhir["error_detail"] == kode and akhir["stopped_reason"] == "GALAT_LLM"
+    assert "Traceback" not in res.answer and type(galat).__name__ not in res.answer
+
+
+def test_galat_llm_tak_dikenal_tetap_memakai_pesan_lama_dan_detail_galat_lain():
+    def rusak(contents, tools, system_prompt):
+        raise RuntimeError("rincian internal rahasia")
+
+    res, _ = _jalankan(rusak)
+    assert res.answer == agent_core.PESAN_GALAT["GALAT_LLM"]
+    assert res.trace[-1].observation["kode_detail"] == "GALAT_LAIN"
+    assert "rahasia" not in res.answer and "rahasia" not in res.trace[-1].observation["pesan"]
+
+
+def test_answer_final_tanpa_galat_llm_membawa_error_detail_none():
+    peristiwa, on_event = _rekam()
+    _jalankan([LLMResponse(text="Stok 42.")], on_event=on_event)
+    assert next(e for e in peristiwa if e["type"] == "answer_final")["error_detail"] is None
+
+
+def test_semua_kode_detail_punya_pesan_dan_saran():
+    assert set(agent_core.PESAN_LLM) == {"KUOTA_HABIS", "KONEKSI_BERMASALAH", "KUNCI_API_TIDAK_VALID",
+                                         "LAYANAN_SIBUK", "MODEL_TIDAK_TERSEDIA", "GALAT_LAIN"}
+    assert all(p.startswith("Maaf") and s for p, s in agent_core.PESAN_LLM.values())

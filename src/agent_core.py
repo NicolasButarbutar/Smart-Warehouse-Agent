@@ -20,7 +20,7 @@ from google.genai import types
 
 import kb_tool
 from kb import config as kb_config
-from llm_client import GenerasiDibatalkan, LLMClient, LLMResponse
+from llm_client import GenerasiDibatalkan, LLMClient, LLMResponse, klasifikasikan_galat
 from mcp_server import galat
 
 log = logging.getLogger("gudang.agen")
@@ -54,6 +54,34 @@ PESAN_GALAT = {
     "GALAT_MCP": "Maaf, server alat gudang tidak dapat dihubungi sehingga pertanyaan belum bisa dijawab.",
     "RESPONS_KOSONG": "Maaf, model tidak mengembalikan jawaban. Silakan ulangi pertanyaan.",
     "DIBATALKAN": "Proses dihentikan atas permintaan Anda.",
+}
+
+# Pesan awam dan saran untuk setiap kode detail galat model bahasa (lihat llm_client.klasifikasikan_galat).
+PESAN_LLM = {
+    "KUOTA_HABIS": (
+        "Maaf, kuota layanan model bahasa sudah habis sehingga pertanyaan belum bisa dijawab sekarang.",
+        "Tunggu sampai kuota pulih (biasanya per hari) atau pakai kunci API lain; mode demo tetap dapat dipakai.",
+    ),
+    "KONEKSI_BERMASALAH": (
+        "Maaf, koneksi internet ke layanan model bahasa bermasalah sehingga pertanyaan belum bisa dijawab.",
+        "Periksa koneksi internet Anda, lalu ajukan pertanyaan lagi.",
+    ),
+    "KUNCI_API_TIDAK_VALID": (
+        "Maaf, kunci API model bahasa tidak valid atau tidak memiliki izin.",
+        "Periksa nilai GEMINI_API_KEY pada pengaturan atau berkas .env, lalu jalankan ulang aplikasi.",
+    ),
+    "LAYANAN_SIBUK": (
+        "Maaf, layanan model bahasa sedang sibuk atau tidak tersedia untuk sementara.",
+        "Tunggu beberapa saat lalu ajukan pertanyaan lagi.",
+    ),
+    "MODEL_TIDAK_TERSEDIA": (
+        "Maaf, model bahasa yang dipilih tidak tersedia untuk kunci API ini.",
+        "Periksa nilai GEMINI_MODEL atau pakai model bawaan.",
+    ),
+    "GALAT_LAIN": (
+        PESAN_GALAT["GALAT_LLM"],
+        "Periksa kunci API, kuota, dan koneksi, lalu ulangi pertanyaan.",
+    ),
 }
 
 CATATAN_RIWAYAT = """
@@ -453,8 +481,12 @@ def _minta_llm(
         log.exception("Panggilan LLM gagal")
         kode_http = getattr(exc, "code", None)
         rincian = type(exc).__name__ + (f" {kode_http}" if kode_http else "")
-        return None, galat("GALAT_LLM", f"Panggilan model bahasa gagal ({rincian}).",
-                           "Periksa kunci API, kuota, dan koneksi, lalu ulangi pertanyaan.")
+        kode_detail = klasifikasikan_galat(exc)
+        pesan, saran = PESAN_LLM[kode_detail]
+        observasi = galat("GALAT_LLM", pesan, saran)
+        # kode_detail dan detail_teknis memungkinkan UI menampilkan saran yang tepat.
+        observasi.update(kode_detail=kode_detail, detail_teknis=rincian)
+        return None, observasi
 
 
 async def run_agent_async(
@@ -511,6 +543,8 @@ async def run_agent_async(
     revisi_galat_dipakai = False
     stopped_reason = "final_answer"
     final_answer = ""
+    pesan_galat_llm: Optional[str] = None
+    detail_galat_llm: Optional[str] = None
 
     def catat_galat(rincian: Dict[str, Any], thought: Optional[str] = None) -> None:
         trace.append(TraceStep(step=len(trace) + 1, thought=thought, observation=rincian))
@@ -579,6 +613,8 @@ async def run_agent_async(
                     buang_draf("dibatalkan" if kegagalan.get("kode") == "DIBATALKAN" else "galat")
                     catat_galat(kegagalan)
                     stopped_reason = "DIBATALKAN" if kegagalan.get("kode") == "DIBATALKAN" else "GALAT_LLM"
+                    if stopped_reason == "GALAT_LLM":
+                        pesan_galat_llm, detail_galat_llm = kegagalan.get("pesan"), kegagalan.get("kode_detail")
                     break
                 if resp.raw_content is not None:
                     contents.append(resp.raw_content)
@@ -756,7 +792,8 @@ async def run_agent_async(
                 stopped_reason = "MAX_STEPS"
 
             if stopped_reason != "final_answer":
-                final_answer = PESAN_GALAT[stopped_reason]
+                final_answer = (pesan_galat_llm if stopped_reason == "GALAT_LLM" and pesan_galat_llm
+                                else PESAN_GALAT[stopped_reason])
                 citations_valid, citation_issues = True, []
             else:
                 pancarkan("answer_checking", text=final_answer)
@@ -854,7 +891,8 @@ async def run_agent_async(
         durasi_ms=round((time.perf_counter() - t_mulai) * 1000),
     )
     pancarkan("answer_final", text=hasil.answer, citations_valid=hasil.citations_valid,
-              citation_issues=list(hasil.citation_issues), stopped_reason=hasil.stopped_reason)
+              citation_issues=list(hasil.citation_issues), stopped_reason=hasil.stopped_reason,
+              error_detail=detail_galat_llm)
     pancarkan("run_end", stopped_reason=hasil.stopped_reason)
     return hasil
 

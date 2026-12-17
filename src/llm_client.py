@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
+import socket
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple, Union
 
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
+
+log = logging.getLogger("gudang.llm")
 
 # gemini-2.5-flash dibalas 404 untuk kunci API baru, sehingga dipakai penerusnya.
 DEFAULT_MODEL = "gemini-3.5-flash"
@@ -19,6 +24,58 @@ DEFAULT_MODEL = "gemini-3.5-flash"
 BATAS_ULANG_PANGGILAN_BOCOR = 2
 SUHU_ULANG = 0.3
 POLA_PANGGILAN_BOCOR = re.compile(r"\b(?:responsive_call|default_api)\b")
+
+# Galat jaringan sementara (putus di tengah, gagal tersambung, waktu habis, 503) diulang; kuota (429) TIDAK.
+BATAS_ULANG_JARINGAN = 2
+JEDA_ULANG_JARINGAN = (2.0, 5.0)  # detik sebelum percobaan ulang ke-1 dan ke-2
+_NAMA_GALAT_JARINGAN = {
+    "ReadError", "WriteError", "ConnectError", "CloseError", "RemoteProtocolError", "LocalProtocolError",
+    "ProtocolError", "ConnectTimeout", "ReadTimeout", "WriteTimeout", "PoolTimeout", "TimeoutException",
+    "NetworkError", "TransportError",
+}
+
+
+def _galat_jaringan(exc: BaseException) -> bool:
+    """True untuk galat transport (putus, gagal tersambung, waktu habis, DNS), termasuk yang dibungkus."""
+    terlihat = set()
+    saat_ini: Optional[BaseException] = exc
+    while saat_ini is not None and id(saat_ini) not in terlihat:
+        terlihat.add(id(saat_ini))
+        if isinstance(saat_ini, (ConnectionError, TimeoutError, socket.gaierror)):
+            return True
+        if any(k.__name__ in _NAMA_GALAT_JARINGAN for k in type(saat_ini).__mro__):
+            return True
+        saat_ini = saat_ini.__cause__ or saat_ini.__context__
+    return False
+
+
+def klasifikasikan_galat(exc: BaseException) -> str:
+    """Kode detail untuk kegagalan panggilan model, dipakai agen untuk pesan awam dan saran:
+    KUOTA_HABIS, KUNCI_API_TIDAK_VALID, MODEL_TIDAK_TERSEDIA, LAYANAN_SIBUK, KONEKSI_BERMASALAH, GALAT_LAIN."""
+    kode = getattr(exc, "code", None)
+    kode = kode if isinstance(kode, int) else None
+    teks = str(exc).upper()
+    if kode == 429 or "RESOURCE_EXHAUSTED" in teks:
+        return "KUOTA_HABIS"
+    if kode in (401, 403) or "API_KEY_INVALID" in teks or "API KEY NOT VALID" in teks \
+            or "PERMISSION_DENIED" in teks or "UNAUTHENTICATED" in teks:
+        return "KUNCI_API_TIDAK_VALID"
+    if kode == 404 or "NOT_FOUND" in teks:
+        return "MODEL_TIDAK_TERSEDIA"
+    if kode in (500, 502, 503, 504) or "UNAVAILABLE" in teks or "DEADLINE_EXCEEDED" in teks:
+        return "LAYANAN_SIBUK"
+    if _galat_jaringan(exc):
+        return "KONEKSI_BERMASALAH"
+    return "GALAT_LAIN"
+
+
+def galat_sementara(exc: BaseException) -> bool:
+    """True bila galat layak diulang otomatis: jaringan, waktu habis, atau 503/504. Kuota (429) bukan."""
+    kode = getattr(exc, "code", None)
+    if isinstance(kode, int):
+        return kode in (503, 504)
+    kategori = klasifikasikan_galat(exc)
+    return kategori == "KONEKSI_BERMASALAH" or "UNAVAILABLE" in str(exc).upper() or "DEADLINE_EXCEEDED" in str(exc).upper()
 
 
 def _bagian_kosong(bagian: Any) -> bool:
@@ -106,6 +163,7 @@ class GeminiClient:
             )
         self.model = model or os.getenv("GEMINI_MODEL") or DEFAULT_MODEL
         self._client = genai.Client(api_key=key)
+        self._tidur: Callable[[float], None] = time.sleep  # diganti pada pengujian
 
     def generate(
         self,
@@ -131,12 +189,12 @@ class GeminiClient:
                 # Tanpa ini Gemini tidak mengirim ringkasan penalaran untuk transkrip.
                 thinking_config=types.ThinkingConfig(include_thoughts=True),
             )
+            jejak = {"delta": 0}  # banyaknya delta yang sudah dialirkan pada panggilan ini
             if on_delta is None:
-                response = self._client.models.generate_content(
-                    model=self.model,
-                    contents=contents,
-                    config=config,
-                )
+                response = self._dengan_ulang(
+                    lambda: self._client.models.generate_content(
+                        model=self.model, contents=contents, config=config),
+                    should_stop, on_reset, jejak)
                 raw_content = response.candidates[0].content if response.candidates else None
                 calls = [
                     ToolCall(
@@ -149,7 +207,13 @@ class GeminiClient:
                 parts = raw_content.parts if raw_content and raw_content.parts else []
                 alasan_selesai = response.candidates[0].finish_reason if response.candidates else None
             else:
-                parts, alasan_selesai = self._baca_stream(contents, config, on_delta, should_stop)
+                def hitung_delta(teks: str) -> None:
+                    jejak["delta"] += 1
+                    on_delta(teks)
+
+                parts, alasan_selesai = self._dengan_ulang(
+                    lambda: self._baca_stream(contents, config, hitung_delta, should_stop),
+                    should_stop, on_reset, jejak)
                 raw_content = types.Content(role="model", parts=parts) if parts else None
                 calls = [
                     ToolCall(
@@ -165,6 +229,34 @@ class GeminiClient:
         thought = "\n".join(p.text.strip() for p in parts if p.text and p.thought)
         return LLMResponse(text=text or None, tool_calls=calls, raw_content=raw_content,
                            thought=thought or None)
+
+    def _dengan_ulang(
+        self,
+        panggil: Callable[[], Any],
+        should_stop: Optional[Callable[[], bool]],
+        on_reset: Optional[Callable[[], None]],
+        jejak: Dict[str, int],
+    ) -> Any:
+        """Menjalankan panggilan API; galat jaringan sementara diulang maksimal BATAS_ULANG_JARINGAN kali
+        dengan jeda JEDA_ULANG_JARINGAN. Kuota (429), kunci tidak valid, dan galat lain langsung dilempar.
+        Bila delta sudah sempat dialirkan, on_reset dipanggil sebelum mengulang."""
+        for ke in range(BATAS_ULANG_JARINGAN + 1):
+            try:
+                return panggil()
+            except GenerasiDibatalkan:
+                raise
+            except Exception as exc:
+                if ke >= BATAS_ULANG_JARINGAN or not galat_sementara(exc):
+                    raise
+                jeda = JEDA_ULANG_JARINGAN[min(ke, len(JEDA_ULANG_JARINGAN) - 1)]
+                log.warning("Panggilan model gagal sementara (%s: %s); ulang %d/%d setelah %.0f detik",
+                            type(exc).__name__, exc, ke + 1, BATAS_ULANG_JARINGAN, jeda)
+                if jejak["delta"] and on_reset is not None:
+                    on_reset()  # teks yang sudah tampil dibuang sebelum mengulang
+                jejak["delta"] = 0
+                self._tidur(jeda)
+                if should_stop is not None and should_stop():
+                    raise GenerasiDibatalkan()
 
     def _baca_stream(
         self,

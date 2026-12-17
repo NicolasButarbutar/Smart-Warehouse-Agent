@@ -219,3 +219,172 @@ def test_fakellm_meniru_streaming_dan_menghormati_pembatalan():
         FakeLLM([LLMResponse(text="satu dua tiga")]).generate(
             [], [], "s", on_delta=diterima.append, should_stop=lambda: len(diterima) >= 2)
     assert diterima == ["satu ", "dua "]
+
+
+# --- Retry galat jaringan dan klasifikasi galat ---------------------------------------
+
+import socket  # noqa: E402
+
+import pytest  # noqa: E402
+from google.genai import errors as genai_errors  # noqa: E402
+
+import llm_client  # noqa: E402
+from llm_client import GenerasiDibatalkan, galat_sementara, klasifikasikan_galat  # noqa: E402
+
+
+class ReadError(Exception):
+    """Meniru httpx.ReadError (dikenali dari nama kelasnya)."""
+
+
+class RemoteProtocolError(Exception):
+    pass
+
+
+def _api(kode: int, status: str = "ERR", pesan: str = "pesan"):
+    kelas = genai_errors.ClientError if kode < 500 else genai_errors.ServerError
+    return kelas(kode, {"error": {"code": kode, "message": pesan, "status": status}})
+
+
+def _balasan(teks: str = "ok"):
+    return types.GenerateContentResponse(candidates=[types.Candidate(
+        content=types.Content(role="model", parts=[types.Part(text=teks)]))])
+
+
+def _klien_gagal(*urutan):
+    """generate_content yang melempar/mengembalikan sesuai urutan; mencatat jeda tidur dan jumlah panggilan."""
+    klien = GeminiClient(api_key="kunci-uji")
+    klien.jeda, klien.dipanggil = [], 0
+    antrean = list(urutan)
+
+    def generate_content(**_kw):
+        klien.dipanggil += 1
+        langkah = antrean.pop(0)
+        if isinstance(langkah, BaseException):
+            raise langkah
+        return langkah
+
+    klien._client.models.generate_content = generate_content
+    klien._tidur = klien.jeda.append
+    return klien
+
+
+@pytest.mark.parametrize("galat,kode", [
+    (_api(429, "RESOURCE_EXHAUSTED"), "KUOTA_HABIS"),
+    (_api(403, "PERMISSION_DENIED"), "KUNCI_API_TIDAK_VALID"),
+    (_api(401, "UNAUTHENTICATED"), "KUNCI_API_TIDAK_VALID"),
+    (_api(400, "INVALID_ARGUMENT", "API key not valid. Please pass a valid API key."), "KUNCI_API_TIDAK_VALID"),
+    (_api(404, "NOT_FOUND"), "MODEL_TIDAK_TERSEDIA"),
+    (_api(503, "UNAVAILABLE"), "LAYANAN_SIBUK"),
+    (_api(500, "INTERNAL"), "LAYANAN_SIBUK"),
+    (ReadError("An established connection was aborted"), "KONEKSI_BERMASALAH"),
+    (RemoteProtocolError("server menutup koneksi"), "KONEKSI_BERMASALAH"),
+    (ConnectionResetError(), "KONEKSI_BERMASALAH"),
+    (TimeoutError(), "KONEKSI_BERMASALAH"),
+    (socket.gaierror(11001, "getaddrinfo failed"), "KONEKSI_BERMASALAH"),
+    (_api(400, "INVALID_ARGUMENT", "permintaan salah"), "GALAT_LAIN"),
+    (RuntimeError("tidak dikenal"), "GALAT_LAIN"),
+])
+def test_klasifikasikan_galat(galat, kode):
+    assert klasifikasikan_galat(galat) == kode
+
+
+def test_klasifikasi_menembus_galat_yang_dibungkus():
+    try:
+        try:
+            raise ReadError("putus")
+        except ReadError as asli:
+            raise RuntimeError("Gagal memanggil model") from asli
+    except RuntimeError as dibungkus:
+        assert klasifikasikan_galat(dibungkus) == "KONEKSI_BERMASALAH" and galat_sementara(dibungkus)
+
+
+@pytest.mark.parametrize("galat,diulang", [
+    (ReadError(), True), (RemoteProtocolError(), True), (ConnectionError(), True), (TimeoutError(), True),
+    (_api(503, "UNAVAILABLE"), True), (_api(504, "DEADLINE_EXCEEDED"), True),
+    (_api(429, "RESOURCE_EXHAUSTED"), False), (_api(401), False), (_api(403), False), (_api(404), False),
+    (_api(500), False), (RuntimeError("x"), False),
+])
+def test_galat_sementara_hanya_jaringan_timeout_dan_503(galat, diulang):
+    assert galat_sementara(galat) is diulang
+
+
+def test_galat_jaringan_diulang_dengan_jeda_2_lalu_5_detik_lalu_berhasil():
+    klien = _klien_gagal(ReadError("putus"), RemoteProtocolError("putus"), _balasan("berhasil"))
+    assert _panggil(klien).text == "berhasil"
+    assert klien.dipanggil == 3 and klien.jeda == [2.0, 5.0]
+
+
+def test_menyerah_setelah_dua_kali_ulang_dan_melempar_galat_aslinya():
+    klien = _klien_gagal(ReadError("a"), ReadError("b"), ReadError("c"), _balasan())
+    with pytest.raises(ReadError, match="c"):
+        _panggil(klien)
+    assert klien.dipanggil == 3 and klien.jeda == [2.0, 5.0]
+
+
+def test_503_diulang_tetapi_429_tidak_pernah_diulang():
+    klien = _klien_gagal(_api(503, "UNAVAILABLE"), _balasan("pulih"))
+    assert _panggil(klien).text == "pulih" and klien.jeda == [2.0]
+
+    kuota = _klien_gagal(_api(429, "RESOURCE_EXHAUSTED"), _balasan())
+    with pytest.raises(genai_errors.ClientError):
+        _panggil(kuota)
+    assert kuota.dipanggil == 1 and kuota.jeda == []
+
+
+@pytest.mark.parametrize("kode", [400, 401, 403, 404, 500])
+def test_galat_lain_langsung_dilempar_tanpa_ulang(kode):
+    klien = _klien_gagal(_api(kode), _balasan())
+    with pytest.raises(genai_errors.APIError):
+        _panggil(klien)
+    assert klien.dipanggil == 1 and klien.jeda == []
+
+
+def test_stream_putus_setelah_delta_memanggil_on_reset_sebelum_mengulang():
+    klien = GeminiClient(api_key="kunci-uji")
+    klien.jeda, urutan = [], []
+    klien._tidur = klien.jeda.append
+    percobaan = {"n": 0}
+
+    def stream(**_kw):
+        percobaan["n"] += 1
+        if percobaan["n"] == 1:
+            def putus():
+                yield _chunk(types.Part(text="Draf "))
+                raise ReadError("koneksi putus di tengah stream")
+            return putus()
+        return iter([_chunk(types.Part(text="Final."))])
+
+    klien._client.models.generate_content_stream = stream
+    hasil = klien.generate([], [], "sistem", on_delta=lambda t: urutan.append(("delta", t)),
+                           on_reset=lambda: urutan.append(("reset", None)))
+    assert urutan == [("delta", "Draf "), ("reset", None), ("delta", "Final.")]
+    assert hasil.text == "Final." and klien.jeda == [2.0]
+
+
+def test_stream_gagal_sebelum_ada_delta_tidak_memanggil_on_reset():
+    klien = GeminiClient(api_key="kunci-uji")
+    klien.jeda, urutan = [], []
+    klien._tidur = klien.jeda.append
+    percobaan = {"n": 0}
+
+    def stream(**_kw):
+        percobaan["n"] += 1
+        if percobaan["n"] == 1:
+            raise ConnectionError("gagal tersambung")
+        return iter([_chunk(types.Part(text="Halo."))])
+
+    klien._client.models.generate_content_stream = stream
+    hasil = klien.generate([], [], "sistem", on_delta=lambda t: urutan.append(t),
+                           on_reset=lambda: urutan.append("RESET"))
+    assert urutan == ["Halo."] and hasil.text == "Halo."
+
+
+def test_pembatalan_saat_menunggu_jeda_ulang_melempar_dibatalkan():
+    klien = _klien_gagal(ReadError("putus"), _balasan())
+    with pytest.raises(GenerasiDibatalkan):
+        klien.generate([], [], "sistem", should_stop=lambda: len(klien.jeda) >= 1)
+    assert klien.dipanggil == 1
+
+
+def test_konstanta_retry_sesuai_spesifikasi():
+    assert llm_client.BATAS_ULANG_JARINGAN == 2 and llm_client.JEDA_ULANG_JARINGAN == (2.0, 5.0)
