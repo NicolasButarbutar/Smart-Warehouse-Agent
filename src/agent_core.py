@@ -403,8 +403,13 @@ async def run_agent_async(
     - prior_chunks: potongan dokumen dari giliran lama (bentuk item "potongan" cari_dokumen)
       supaya sitasi ke potongan itu tetap sah; maksimal MAX_PRIOR_CHUNKS terbaru yang dipakai.
     - on_event: callback sinkron untuk setiap peristiwa, berupa dict dengan kunci "type":
-      run_start, mcp_status, step_start, thought, tool_start, tool_end, answer_final, run_end.
-      Galat pada callback dicatat ke log dan tidak menghentikan agen.
+      run_start, mcp_status, step_start, thought, tool_start, tool_end, answer_delta, answer_reset,
+      answer_checking, answer_final, run_end. Bila on_event diberikan, model dipanggil secara
+      streaming: teks yang tiba dikirim sebagai answer_delta (draf), answer_reset berarti draf
+      dibuang (teks itu ternyata thought sebelum memanggil alat, atau jawaban diminta direvisi),
+      answer_checking berarti draf jawaban lengkap sedang divalidasi sitasinya, dan answer_final
+      membawa jawaban final yang menggantikan draf. Galat pada callback dicatat ke log dan tidak
+      menghentikan agen.
     - cancel_event: threading.Event; bila di-set, agen berhenti pada titik aman berikutnya
       dengan stopped_reason "DIBATALKAN".
     """
@@ -437,6 +442,23 @@ async def run_agent_async(
     def diminta_berhenti() -> bool:
         return cancel_event is not None and cancel_event.is_set()
 
+    draf_tampil = False  # ada teks answer_delta yang belum diselesaikan oleh answer_final/answer_reset
+
+    def kirim_delta(teks: str) -> None:
+        nonlocal draf_tampil
+        draf_tampil = True
+        pancarkan("answer_delta", text=teks)
+
+    def buang_draf(alasan: str) -> None:
+        nonlocal draf_tampil
+        if draf_tampil:
+            draf_tampil = False
+            pancarkan("answer_reset", reason=alasan)
+
+    opsi_llm: Dict[str, Any] = {"should_stop": diminta_berhenti if cancel_event is not None else None}
+    if on_event is not None:
+        opsi_llm.update(on_delta=kirim_delta, on_reset=lambda: buang_draf("retry"))
+
     pancarkan("run_start", question=question, model=getattr(llm, "model", None))
     try:
         if isinstance(mcp_target, (str, Path)):
@@ -465,9 +487,9 @@ async def run_agent_async(
                     stopped_reason = "DIBATALKAN"
                     break
                 pancarkan("step_start", step=step_num, max_steps=max_steps)
-                resp, kegagalan = _minta_llm(llm, contents, gemini_tools, system_prompt,
-                                             should_stop=diminta_berhenti if cancel_event else None)
+                resp, kegagalan = _minta_llm(llm, contents, gemini_tools, system_prompt, **opsi_llm)
                 if kegagalan:
+                    buang_draf("dibatalkan" if kegagalan.get("kode") == "DIBATALKAN" else "galat")
                     catat_galat(kegagalan)
                     stopped_reason = "DIBATALKAN" if kegagalan.get("kode") == "DIBATALKAN" else "GALAT_LLM"
                     break
@@ -513,6 +535,7 @@ async def run_agent_async(
                             text=_perintah_revisi_galat(nama_alat, obs_galat, masih_boleh)
                         )]))
                         final_answer = ""
+                        buang_draf("revisi")
                         continue
                     break
 
@@ -521,6 +544,7 @@ async def run_agent_async(
                 ) or None
                 if thought:
                     pancarkan("thought", step=step_num, text=thought)
+                buang_draf("tool_call")  # teks yang sudah dialirkan pada putaran ini ternyata thought
                 fn_response_parts: List[types.Part] = []
                 dibatalkan = False
                 for call in resp.tool_calls:
@@ -633,6 +657,7 @@ async def run_agent_async(
                 final_answer = PESAN_GALAT[stopped_reason]
                 citations_valid, citation_issues = True, []
             else:
+                pancarkan("answer_checking", text=final_answer)
                 citations_valid, citation_issues = validate_citations(final_answer, retrieved_chunks)
 
             if not citations_valid:

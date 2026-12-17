@@ -198,7 +198,8 @@ def test_urutan_event_satu_sesi_dengan_alat():
     assert jenis[0] == "run_start" and jenis[-2:] == ["answer_final", "run_end"]
     assert jenis.index("mcp_status") < jenis.index("step_start")
     assert jenis == ["run_start", "mcp_status", "mcp_status", "step_start", "thought", "tool_start",
-                     "tool_end", "step_start", "answer_final", "run_end"]
+                     "tool_end", "step_start", "answer_delta", "answer_delta", "answer_checking",
+                     "answer_final", "run_end"]
     status = [e for e in peristiwa if e["type"] == "mcp_status"]
     assert [s["status"] for s in status] == ["connecting", "connected"]
     assert status[1]["tools"] == ["cek_stok"] and status[1]["count"] == 1
@@ -284,3 +285,91 @@ def test_tanpa_parameter_baru_perilaku_lama_tetap(nilai):
     res, _ = _jalankan([LLMResponse(text="Stok 42.")], history=nilai, prior_chunks=nilai,
                        on_event=nilai, cancel_event=nilai)
     assert res.stopped_reason == "final_answer" and res.retrieved_chunks == []
+
+
+# --- streaming jawaban --------------------------------------------------------
+
+def _delta(peristiwa):
+    return "".join(e["text"] for e in peristiwa if e["type"] == "answer_delta")
+
+
+def test_delta_jawaban_dialirkan_lalu_diperiksa_lalu_final():
+    peristiwa, on_event = _rekam()
+    res, _ = _jalankan([LLMResponse(text="Stok SKU-001 adalah 42 unit.")], on_event=on_event)
+    jenis = [e["type"] for e in peristiwa]
+    assert jenis.count("answer_delta") > 1  # benar-benar dialirkan potong demi potong
+    assert _delta(peristiwa) == res.answer == "Stok SKU-001 adalah 42 unit."
+    assert jenis.index("answer_checking") > max(i for i, t in enumerate(jenis) if t == "answer_delta")
+    assert jenis.index("answer_final") > jenis.index("answer_checking")
+    assert "answer_reset" not in jenis
+
+
+def test_teks_pendamping_alat_dialirkan_lalu_di_reset_dan_menjadi_thought():
+    peristiwa, on_event = _rekam()
+    res, _ = _jalankan(
+        [LLMResponse(text="Saya cek stok dulu.",
+                     tool_calls=[ToolCall(name="cek_stok", args={"alasan": "Perlu stok.", "sku": "SKU-001"})]),
+         LLMResponse(text="Stoknya 42.")],
+        on_event=on_event,
+    )
+    jenis = [e["type"] for e in peristiwa]
+    reset = peristiwa[jenis.index("answer_reset")]
+    assert reset["reason"] == "tool_call"
+    assert jenis.index("answer_reset") < jenis.index("tool_start")
+    assert jenis.index("answer_delta") < jenis.index("answer_reset")
+    assert "Saya cek stok dulu." in res.trace[0].thought
+    assert res.answer == "Stoknya 42." and jenis.count("answer_reset") == 1
+
+
+def test_draf_penolakan_karena_galat_alat_di_reset_sebelum_revisi():
+    peristiwa, on_event = _rekam()
+    res, _ = _jalankan(
+        [LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={"sku": "INVALID"})]),
+         LLMResponse(text=agent_core.REFUSAL_SENTENCE),
+         LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={"sku": "SKU-001"})]),
+         LLMResponse(text="SKU awal tidak ada; SKU-001 stoknya 42.")],
+        on_event=on_event,
+    )
+    alasan = [e["reason"] for e in peristiwa if e["type"] == "answer_reset"]
+    assert alasan == ["revisi"]
+    assert res.answer == "SKU awal tidak ada; SKU-001 stoknya 42."
+    assert agent_core.REFUSAL_SENTENCE not in res.answer
+
+
+def test_draf_dengan_sitasi_palsu_diganti_jawaban_final_penolakan():
+    peristiwa, on_event = _rekam()
+    palsu = LLMResponse(text="Suhu wajib 2-8 derajat Celsius [KEB-99, Bab 9].")
+    res, _ = _jalankan([palsu, palsu], rag_fn=_rag_terlarang, on_event=on_event)
+    assert _delta(peristiwa) == "Suhu wajib 2-8 derajat Celsius [KEB-99, Bab 9]."  # draf yang sempat tampil
+    akhir = next(e for e in peristiwa if e["type"] == "answer_final")
+    assert akhir["text"] == agent_core.REFUSAL_SENTENCE == res.answer
+    assert akhir["citations_valid"] is False and akhir["citation_issues"]
+    jenis = [e["type"] for e in peristiwa]
+    assert jenis.index("answer_checking") < jenis.index("answer_final")
+
+
+def test_dibatalkan_di_tengah_streaming_membuang_draf():
+    berhenti = threading.Event()
+    peristiwa, rekam = _rekam()
+
+    def on_event(e):
+        rekam(e)
+        if e["type"] == "answer_delta" and len([x for x in peristiwa if x["type"] == "answer_delta"]) == 2:
+            berhenti.set()
+
+    res, _ = _jalankan([LLMResponse(text="Ini jawaban yang cukup panjang untuk dialirkan.")],
+                       cancel_event=berhenti, on_event=on_event)
+    assert res.stopped_reason == "DIBATALKAN" and res.answer == agent_core.PESAN_GALAT["DIBATALKAN"]
+    jenis = [e["type"] for e in peristiwa]
+    assert [e["reason"] for e in peristiwa if e["type"] == "answer_reset"] == ["dibatalkan"]
+    assert jenis.count("answer_delta") == 2
+    assert "answer_checking" not in jenis and jenis[-2:] == ["answer_final", "run_end"]
+
+
+def test_klien_lama_tanpa_dukungan_streaming_tetap_bisa_dipakai_tanpa_on_event():
+    class KlienLama:
+        def generate(self, contents, tools, system_instruction, temperature=0.0):
+            return LLMResponse(text="Stok 42.")
+
+    res = agent_core.run_agent("Q", KlienLama(), mcp_target=_mcp(), rag_fn=_rag_terlarang)
+    assert res.stopped_reason == "final_answer" and res.answer == "Stok 42."
