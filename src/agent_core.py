@@ -6,10 +6,12 @@ import asyncio
 import json
 import logging
 import re
+import threading
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from fastmcp import Client
 from fastmcp.client.transports import PythonStdioTransport
@@ -17,7 +19,7 @@ from google.genai import types
 
 import kb_tool
 from kb import config as kb_config
-from llm_client import LLMClient, LLMResponse
+from llm_client import GenerasiDibatalkan, LLMClient, LLMResponse
 from mcp_server import galat
 
 log = logging.getLogger("gudang.agen")
@@ -26,6 +28,8 @@ SYSTEM_REFERENCE_DATE = "2026-10-07"
 MAX_STEPS = 8
 MAX_REFORMULATIONS = 2
 MAX_TOOL_RETRIES = 1
+MAX_PRIOR_CHUNKS = 15       # potongan giliran lama yang dibawa ke giliran berikutnya (yang terbaru)
+MAX_HISTORY_MESSAGES = 12   # pesan percakapan terakhir yang dikirim ke model
 
 REFUSAL_SENTENCE = (
     "Maaf, informasi tersebut tidak ditemukan dalam basis pengetahuan "
@@ -45,7 +49,14 @@ PESAN_GALAT = {
     "GALAT_LLM": "Maaf, layanan model bahasa gagal dipanggil sehingga pertanyaan belum bisa dijawab.",
     "GALAT_MCP": "Maaf, server alat gudang tidak dapat dihubungi sehingga pertanyaan belum bisa dijawab.",
     "RESPONS_KOSONG": "Maaf, model tidak mengembalikan jawaban. Silakan ulangi pertanyaan.",
+    "DIBATALKAN": "Proses dihentikan atas permintaan Anda.",
 }
+
+CATATAN_RIWAYAT = """
+
+RIWAYAT PERCAKAPAN:
+- Pesan sebelum pertanyaan terakhir adalah percakapan yang sudah berlangsung. Sitasi `[doc_id, bab]` pada jawaban sebelumnya tetap sah dan boleh dikutip ulang tanpa mencari lagi; panggil `cari_dokumen` lagi bila pertanyaan baru memerlukan informasi lain.
+- Jawab pertanyaan terakhir saja; jangan mengulang seluruh jawaban sebelumnya."""
 
 
 def _nilai_metadata(kunci: str) -> List[str]:
@@ -58,9 +69,9 @@ def _nilai_metadata(kunci: str) -> List[str]:
 FILTER_SAH = {kunci: _nilai_metadata(kunci) for kunci in ("kategori", "jenis")}
 
 
-def build_system_prompt(reference_date: str = SYSTEM_REFERENCE_DATE) -> str:
+def build_system_prompt(reference_date: str = SYSTEM_REFERENCE_DATE, *, ada_riwayat: bool = False) -> str:
     """Menyusun prompt sistem untuk agen Smart Warehouse."""
-    return f"""Anda adalah asisten operasional Smart Warehouse yang akurat, jujur, dan patuh pada bukti.
+    prompt = f"""Anda adalah asisten operasional Smart Warehouse yang akurat, jujur, dan patuh pada bukti.
 Tanggal acuan sistem saat ini adalah {reference_date} (akhir periode dataset). Gunakan tanggal ini jika ada pertanyaan terkait waktu relatif (misalnya "hari ini", "bulan ini", "minggu lalu").
 
 PEMBAGIAN ALAT:
@@ -87,6 +98,7 @@ KOREKSI DIRI:
 - Jangan menambah istilah, singkatan, atau rincian yang tidak ada di potongan dokumen yang diambil.
 - Saran perbaikan atau tindak lanjut HARUS realistis dan berdasar data keluaran alat. Hitung dulu apakah saran itu mungkin (contoh: satu operator forklift tidak mungkin mengisi semua shift; sarankan menambah operator forklift berlisensi atau mengatur ulang jadwal). Jangan menyarankan sesuatu yang secara hitungan mustahil.
 - Teruskan ID/kode (SKU, rak, pesanan) PERSIS seperti ditulis pengguna ke alat; jangan menebak atau menormalkannya sendiri. Biarkan validasi alat yang menilai, lalu ikuti `saran` bila alat menolaknya."""
+    return prompt + CATATAN_RIWAYAT if ada_riwayat else prompt
 
 
 ARGUMEN_ALASAN = "alasan"
@@ -167,6 +179,9 @@ class AgentResult:
     citation_issues: List[str] = field(default_factory=list)
     stopped_reason: str = "final_answer"
     model: Optional[str] = None
+    # Semua potongan yang dikenal di akhir giliran (lama + baru, tanpa duplikat chunk_id);
+    # dashboard meneruskannya sebagai `prior_chunks` pada giliran berikutnya.
+    retrieved_chunks: List[Dict[str, Any]] = field(default_factory=list)
     timestamp: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
@@ -205,6 +220,54 @@ def _extract_mcp_result(call_result: Any) -> Any:
 
 def _normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text.strip()).lower()
+
+
+def _kunci_potongan(potongan: Dict[str, Any]) -> Tuple[str, ...]:
+    if potongan.get("chunk_id"):
+        return ("id", str(potongan["chunk_id"]))
+    return ("isi", _normalize(str(potongan.get("doc_id", ""))), _normalize(str(potongan.get("bab", ""))),
+            _normalize(str(potongan.get("teks", ""))))
+
+
+def gabung_potongan(daftar: List[Dict[str, Any]], baru: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Menambahkan potongan tanpa duplikat chunk_id; potongan yang muncul lagi dipindah ke posisi terbaru."""
+    hasil = list(daftar)
+    for potongan in baru:
+        kunci = _kunci_potongan(potongan)
+        hasil = [x for x in hasil if _kunci_potongan(x) != kunci]
+        hasil.append(potongan)
+    return hasil
+
+
+def kumpulkan_sumber(result: "AgentResult") -> List[Dict[str, Any]]:
+    """Daftar sumber untuk panel dokumen: semua potongan yang dikenal pada giliran ini.
+
+    Setiap item memuat isi potongan (doc_id, judul, bab, chunk_id, teks, similarity) ditambah
+    `sitasi` (teks `[doc_id, bab]`) dan `dikutip` (True bila jawaban memuat sitasi ke bab itu,
+    termasuk potongan yang diambil pada giliran sebelumnya).
+    """
+    dikutip = {(_normalize(d), _normalize(b)) for d, b in CITATION_PATTERN.findall(result.answer)}
+    sumber = []
+    for potongan in result.retrieved_chunks:
+        pasangan = (_normalize(str(potongan.get("doc_id", ""))), _normalize(str(potongan.get("bab", ""))))
+        sumber.append({**potongan,
+                       "sitasi": f"[{potongan.get('doc_id', '')}, {potongan.get('bab', '')}]",
+                       "dikutip": pasangan in dikutip})
+    return sumber
+
+
+def _bangun_riwayat(history: Optional[Sequence[Dict[str, Any]]]) -> List[types.Content]:
+    """Mengubah riwayat [{role: user|assistant, content: str}] menjadi Content Gemini."""
+    pesan: List[types.Content] = []
+    for item in list(history or [])[-MAX_HISTORY_MESSAGES:]:
+        peran, isi = item.get("role"), item.get("content")
+        if peran not in ("user", "assistant") or not isinstance(isi, str) or not isi.strip():
+            continue
+        pesan.append(types.Content(role="user" if peran == "user" else "model",
+                                   parts=[types.Part.from_text(text=isi.strip())]))
+    while pesan and pesan[0].role == "model":  # percakapan harus diawali giliran pengguna
+        pesan.pop(0)
+    return pesan
 
 
 def _find_unretrieved_citations(
@@ -298,11 +361,20 @@ def _perintah_revisi_galat(nama_alat: str, obs: Dict[str, Any], masih_boleh: boo
 
 
 def _minta_llm(
-    llm: LLMClient, contents: List[types.Content], tools: List[types.Tool], system_prompt: str
+    llm: LLMClient, contents: List[types.Content], tools: List[types.Tool], system_prompt: str,
+    **opsi_stream: Any,
 ) -> Tuple[Optional[LLMResponse], Optional[Dict[str, Any]]]:
-    """Memanggil LLM; kegagalan dikembalikan sebagai galat terstruktur, bukan exception."""
+    """Memanggil LLM; kegagalan dikembalikan sebagai galat terstruktur, bukan exception.
+
+    `opsi_stream` (on_delta, on_reset, should_stop) hanya diteruskan bila diisi, sehingga klien
+    LLM lama tanpa dukungan streaming tetap dapat dipakai bila agen tidak diminta streaming.
+    """
+    kwargs = {k: v for k, v in opsi_stream.items() if v is not None}
     try:
-        return llm.generate(contents, tools, system_prompt), None
+        return llm.generate(contents, tools, system_prompt, **kwargs), None
+    except GenerasiDibatalkan:
+        return None, galat("DIBATALKAN", "Proses dihentikan atas permintaan pengguna.",
+                           "Ajukan pertanyaan baru bila diperlukan.")
     except Exception as exc:
         log.exception("Panggilan LLM gagal")
         kode_http = getattr(exc, "code", None)
@@ -319,13 +391,29 @@ async def run_agent_async(
     rag_fn: Callable[..., Dict[str, Any]] = kb_tool.cari_dokumen,
     max_steps: int = MAX_STEPS,
     reference_date: str = SYSTEM_REFERENCE_DATE,
+    history: Optional[Sequence[Dict[str, Any]]] = None,
+    prior_chunks: Optional[List[Dict[str, Any]]] = None,
+    on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> AgentResult:
-    """Menjalankan loop ReAct secara asinkron dengan klien MCP fastmcp."""
-    system_prompt = build_system_prompt(reference_date)
+    """Menjalankan loop ReAct secara asinkron dengan klien MCP fastmcp.
+
+    Parameter opsional untuk dashboard (semuanya keyword-only; tanpa itu perilaku tidak berubah):
+    - history: percakapan sebelumnya, [{"role": "user"|"assistant", "content": str}].
+    - prior_chunks: potongan dokumen dari giliran lama (bentuk item "potongan" cari_dokumen)
+      supaya sitasi ke potongan itu tetap sah; maksimal MAX_PRIOR_CHUNKS terbaru yang dipakai.
+    - on_event: callback sinkron untuk setiap peristiwa, berupa dict dengan kunci "type":
+      run_start, mcp_status, step_start, thought, tool_start, tool_end, answer_final, run_end.
+      Galat pada callback dicatat ke log dan tidak menghentikan agen.
+    - cancel_event: threading.Event; bila di-set, agen berhenti pada titik aman berikutnya
+      dengan stopped_reason "DIBATALKAN".
+    """
+    riwayat_pesan = _bangun_riwayat(history)
+    system_prompt = build_system_prompt(reference_date, ada_riwayat=bool(riwayat_pesan or prior_chunks))
     trace: List[TraceStep] = []
     tools_used: List[str] = []
     seen_calls: Set[Tuple[str, str]] = set()
-    retrieved_chunks: List[Dict[str, Any]] = []
+    retrieved_chunks: List[Dict[str, Any]] = gabung_potongan([], prior_chunks or [])[-MAX_PRIOR_CHUNKS:]
     reformulations_used = 0
     rag_below_threshold_pending = False
     mcp_retries_used: Dict[str, int] = {}
@@ -338,12 +426,27 @@ async def run_agent_async(
     def catat_galat(rincian: Dict[str, Any], thought: Optional[str] = None) -> None:
         trace.append(TraceStep(step=len(trace) + 1, thought=thought, observation=rincian))
 
+    def pancarkan(jenis: str, **data: Any) -> None:
+        if on_event is None:
+            return
+        try:
+            on_event({"type": jenis, **data})
+        except Exception:  # galat di sisi tampilan tidak boleh menjatuhkan agen
+            log.exception("on_event gagal untuk peristiwa %s", jenis)
+
+    def diminta_berhenti() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
+
+    pancarkan("run_start", question=question, model=getattr(llm, "model", None))
     try:
         if isinstance(mcp_target, (str, Path)):
             # keep_alive=False: proses server ikut berhenti saat sesi selesai.
             mcp_target = PythonStdioTransport(mcp_target, keep_alive=False)
+        pancarkan("mcp_status", status="connecting")
         async with Client(mcp_target) as mcp_client:
             mcp_tools = await mcp_client.list_tools()
+            pancarkan("mcp_status", status="connected", count=len(mcp_tools),
+                      tools=[t.name for t in mcp_tools])
             declarations = [CARI_DOKUMEN_DECLARATION] + [
                 _mcp_tool_to_declaration(t) for t in mcp_tools
             ]
@@ -353,15 +456,20 @@ async def run_agent_async(
                 t.name for t in mcp_tools if not _punya_alasan_sendiri(t)
             }
 
-            contents: List[types.Content] = [
+            contents: List[types.Content] = riwayat_pesan + [
                 types.Content(role="user", parts=[types.Part.from_text(text=question)])
             ]
 
             for step_num in range(1, max_steps + 1):
-                resp, kegagalan = _minta_llm(llm, contents, gemini_tools, system_prompt)
+                if diminta_berhenti():
+                    stopped_reason = "DIBATALKAN"
+                    break
+                pancarkan("step_start", step=step_num, max_steps=max_steps)
+                resp, kegagalan = _minta_llm(llm, contents, gemini_tools, system_prompt,
+                                             should_stop=diminta_berhenti if cancel_event else None)
                 if kegagalan:
                     catat_galat(kegagalan)
-                    stopped_reason = "GALAT_LLM"
+                    stopped_reason = "DIBATALKAN" if kegagalan.get("kode") == "DIBATALKAN" else "GALAT_LLM"
                     break
                 if resp.raw_content is not None:
                     contents.append(resp.raw_content)
@@ -372,6 +480,7 @@ async def run_agent_async(
                         stopped_reason = "RESPONS_KOSONG"
                     if resp.thought:
                         trace.append(TraceStep(step=step_num, thought=resp.thought))
+                        pancarkan("thought", step=step_num, text=resp.thought)
                     if (
                         stopped_reason == "final_answer"
                         and galat_mcp_terakhir is not None
@@ -410,8 +519,14 @@ async def run_agent_async(
                 thought = "\n".join(
                     t for t in (resp.thought, _bersihkan_thought(resp.text)) if t
                 ) or None
+                if thought:
+                    pancarkan("thought", step=step_num, text=thought)
                 fn_response_parts: List[types.Part] = []
+                dibatalkan = False
                 for call in resp.tool_calls:
+                    if diminta_berhenti():
+                        dibatalkan = True
+                        break
                     args = dict(call.args)
                     alasan = None
                     if call.name in alat_beralasan:
@@ -419,6 +534,8 @@ async def run_agent_async(
                         alasan = _bersihkan_thought(mentah) if isinstance(mentah, str) else None
                     args_key = json.dumps(args, sort_keys=True, ensure_ascii=False)
                     call_sig = (call.name, args_key)
+                    pancarkan("tool_start", step=step_num, action=call.name, action_input=args, reason=alasan)
+                    mulai = time.perf_counter()
 
                     if call_sig in seen_calls:
                         obs: Any = galat(
@@ -444,7 +561,7 @@ async def run_agent_async(
                             obs = _jalankan_cari_dokumen(rag_fn, args)
                             if "di_bawah_ambang" in obs:
                                 rag_below_threshold_pending = bool(obs["di_bawah_ambang"])
-                            retrieved_chunks.extend(obs.get("potongan", []))
+                            retrieved_chunks = gabung_potongan(retrieved_chunks, obs.get("potongan", []))
                     else:
                         if mcp_retry_pending.get(call.name) and (
                             mcp_retries_used.get(call.name, 0) >= MAX_TOOL_RETRIES
@@ -488,6 +605,11 @@ async def run_agent_async(
                         )
                     )
                     thought = None  # satu thought untuk semua panggilan pada putaran yang sama
+                    pancarkan(
+                        "tool_end", step=step_num, action=call.name, action_input=args, observation=obs,
+                        ok=not (isinstance(obs, dict) and obs.get("ok") is False),
+                        duration_ms=round((time.perf_counter() - mulai) * 1000),
+                    )
                     galat_mcp_terakhir = (
                         (call.name, obs)
                         if call.name != "cari_dokumen" and isinstance(obs, dict) and obs.get("ok") is False
@@ -500,6 +622,9 @@ async def run_agent_async(
                     bagian.function_response.id = call.id
                     fn_response_parts.append(bagian)
 
+                if dibatalkan:
+                    stopped_reason = "DIBATALKAN"
+                    break
                 contents.append(types.Content(role="user", parts=fn_response_parts))
             else:
                 stopped_reason = "MAX_STEPS"
@@ -583,11 +708,12 @@ async def run_agent_async(
         log.exception("Sesi server alat gagal")
         catat_galat(galat("GALAT_MCP", f"Server alat gudang gagal ({type(exc).__name__}).",
                           "Jalankan `uv run python src/mcp_server.py` untuk memeriksa server."))
+        pancarkan("mcp_status", status="error", detail=type(exc).__name__)
         stopped_reason = "GALAT_MCP"
         final_answer = PESAN_GALAT[stopped_reason]
         citations_valid, citation_issues = True, []
 
-    return AgentResult(
+    hasil = AgentResult(
         question=question,
         answer=final_answer,
         trace=trace,
@@ -596,7 +722,12 @@ async def run_agent_async(
         citation_issues=citation_issues,
         stopped_reason=stopped_reason,
         model=getattr(llm, "model", None),
+        retrieved_chunks=list(retrieved_chunks),
     )
+    pancarkan("answer_final", text=hasil.answer, citations_valid=hasil.citations_valid,
+              citation_issues=list(hasil.citation_issues), stopped_reason=hasil.stopped_reason)
+    pancarkan("run_end", stopped_reason=hasil.stopped_reason)
+    return hasil
 
 
 def run_agent(
@@ -607,8 +738,12 @@ def run_agent(
     rag_fn: Callable[..., Dict[str, Any]] = kb_tool.cari_dokumen,
     max_steps: int = MAX_STEPS,
     reference_date: str = SYSTEM_REFERENCE_DATE,
+    history: Optional[Sequence[Dict[str, Any]]] = None,
+    prior_chunks: Optional[List[Dict[str, Any]]] = None,
+    on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> AgentResult:
-    """Pembungkus sinkron untuk run_agent_async."""
+    """Pembungkus sinkron untuk run_agent_async (parameter opsional dijelaskan di sana)."""
     return asyncio.run(
         run_agent_async(
             question,
@@ -617,5 +752,9 @@ def run_agent(
             rag_fn=rag_fn,
             max_steps=max_steps,
             reference_date=reference_date,
+            history=history,
+            prior_chunks=prior_chunks,
+            on_event=on_event,
+            cancel_event=cancel_event,
         )
     )

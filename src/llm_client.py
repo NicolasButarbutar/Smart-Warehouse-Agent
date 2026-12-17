@@ -21,6 +21,10 @@ SUHU_ULANG = 0.3
 POLA_PANGGILAN_BOCOR = re.compile(r"\b(?:responsive_call|default_api)\b")
 
 
+class GenerasiDibatalkan(Exception):
+    """Dilempar klien LLM saat pemanggil meminta berhenti di tengah pembangkitan."""
+
+
 @dataclass
 class ToolCall:
     """Representasi seragam panggilan fungsi dari LLM."""
@@ -41,7 +45,11 @@ class LLMResponse:
 
 
 class LLMClient(Protocol):
-    """Protokol klien LLM yang dipakai oleh agent_core."""
+    """Protokol klien LLM yang dipakai oleh agent_core.
+
+    Parameter keyword opsional `should_stop` (callable tanpa argumen) dipakai agen untuk
+    meminta berhenti; klien yang mendukungnya melempar GenerasiDibatalkan.
+    """
 
     def generate(
         self,
@@ -71,8 +79,12 @@ class GeminiClient:
         tools: List[types.Tool],
         system_instruction: str,
         temperature: float = 0.0,
+        *,
+        should_stop: Optional[Callable[[], bool]] = None,
     ) -> LLMResponse:
         for percobaan in range(BATAS_ULANG_PANGGILAN_BOCOR + 1):
+            if should_stop is not None and should_stop():
+                raise GenerasiDibatalkan()
             config = types.GenerateContentConfig(
                 system_instruction=system_instruction,
                 tools=tools or None,
@@ -130,7 +142,11 @@ class FakeLLM:
         tools: List[types.Tool],
         system_instruction: str,
         temperature: float = 0.0,
+        *,
+        should_stop: Optional[Callable[[], bool]] = None,
     ) -> LLMResponse:
+        if should_stop is not None and should_stop():
+            raise GenerasiDibatalkan()
         self.calls.append(
             {
                 "contents_len": len(contents),
