@@ -43,6 +43,9 @@ document.addEventListener('click', function(e) {
     );
   if (tabBtn && tabBtn.getAttribute('aria-selected') !== 'true') {
     tabBtn.click();
+    if (tabBtn.getAttribute('aria-selected') !== 'true') {
+      tabBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    }
   }
 
   // Isi tab yang tidak aktif baru dipasang Gradio setelah tab dipilih, jadi kartu dicari berulang.
@@ -59,6 +62,46 @@ document.addEventListener('click', function(e) {
   };
   setTimeout(cari, 60);
 });
+
+(function() {
+  let tip = null;
+  function getTip() {
+    if (!tip) {
+      tip = document.createElement('div');
+      tip.id = 'swa-tooltip';
+      tip.className = 'swa-tooltip';
+      tip.style.display = 'none';
+      document.body.appendChild(tip);
+    }
+    return tip;
+  }
+  function showTip(link) {
+    const num = link.getAttribute('data-sumber') || ((link.getAttribute('href') || '').match(/^#sumber-(\\d+)$/) || [])[1];
+    let text = '';
+    if (num) {
+      const card = document.getElementById('sumber-' + num);
+      if (card) {
+        const j = card.querySelector('.swa-source-title');
+        const b = card.querySelector('.swa-source-bab');
+        if (j || b) text = [j ? j.textContent.trim() : '', b ? b.textContent.trim() : ''].filter(Boolean).join(' — ');
+      }
+    }
+    if (!text) text = link.getAttribute('title') || ('Sumber ' + (num || ''));
+    const el = getTip();
+    el.textContent = text;
+    const r = link.getBoundingClientRect();
+    el.style.left = Math.min(window.innerWidth - 330, Math.max(8, r.left)) + 'px';
+    el.style.top = Math.max(8, r.top - 38) + 'px';
+    el.style.display = 'block';
+  }
+  function hideTip() {
+    if (tip) tip.style.display = 'none';
+  }
+  document.addEventListener('mouseover', (e) => { const l = e.target.closest('a.swa-cite'); if (l) showTip(l); });
+  document.addEventListener('focusin', (e) => { const l = e.target.closest('a.swa-cite'); if (l) showTip(l); });
+  document.addEventListener('mouseout', (e) => { if (e.target.closest('a.swa-cite')) hideTip(); });
+  document.addEventListener('focusout', (e) => { if (e.target.closest('a.swa-cite')) hideTip(); });
+})();
 """
 
 CONTOH_PERTANYAAN = [
@@ -228,7 +271,7 @@ def chat_handler(
     ok, bersih = validasi_input(message)
     if not ok:
         try:
-            gr.Warning(bersih)
+            gr.Warning(bersih, title="Peringatan")
         except Exception:
             pass
         yield (
@@ -462,7 +505,7 @@ def build_blocks(runtime: Any) -> gr.Blocks:
         )
 
         with gr.Row(elem_classes=["swa-main-row"]):
-            with gr.Column(scale=13):
+            with gr.Column(scale=13, min_width=520):
                 chatbot = gr.Chatbot(
                     height=500,
                     buttons=["copy", "copy_all"],
