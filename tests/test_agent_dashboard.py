@@ -5,13 +5,15 @@ Semua tanpa jaringan: FakeLLM berskrip dan server MCP in-memory.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import sys
 import threading
 from pathlib import Path
 from typing import Any, Dict, List
 
 import pytest
-from fastmcp import FastMCP
+from fastmcp import Client, FastMCP
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -373,3 +375,169 @@ def test_klien_lama_tanpa_dukungan_streaming_tetap_bisa_dipakai_tanpa_on_event()
 
     res = agent_core.run_agent("Q", KlienLama(), mcp_target=_mcp(), rag_fn=_rag_terlarang)
     assert res.stopped_reason == "final_answer" and res.answer == "Stok 42."
+
+
+# --- kumpulkan_sumber: nomor dan urutan ----------------------------------------
+
+def _hasil_dengan(answer: str, potongan: List[Dict[str, Any]]) -> agent_core.AgentResult:
+    return agent_core.AgentResult(question="Q", answer=answer, retrieved_chunks=potongan)
+
+
+def test_nomor_sumber_mengikuti_urutan_kemunculan_sitasi_lalu_similarity_menurun():
+    potongan = [
+        _potongan(0, doc="SOP-01", bab="Bab A", sim=0.50),   # tidak dikutip
+        _potongan(1, doc="SOP-02", bab="Bab B", sim=0.60),   # dikutip kedua
+        _potongan(2, doc="SOP-03", bab="Bab C", sim=0.70),   # dikutip pertama
+        _potongan(3, doc="SOP-04", bab="Bab D", sim=0.90),   # tidak dikutip, similarity tertinggi
+    ]
+    jawaban = "Dasar pertama [SOP-03, Bab C]. Lalu [SOP-02, Bab B]. Ulang [SOP-03, Bab C]."
+    sumber = agent_core.kumpulkan_sumber(_hasil_dengan(jawaban, potongan))
+    assert [(s["nomor"], s["doc_id"], s["dikutip"]) for s in sumber] == [
+        (1, "SOP-03", True), (2, "SOP-02", True), (3, "SOP-04", False), (4, "SOP-01", False)]
+
+
+def test_potongan_dengan_doc_id_dan_bab_sama_berbagi_satu_nomor():
+    potongan = [_potongan(0, sim=0.6), _potongan(1, sim=0.9), _potongan(2, doc="SOP-05", bab="Bab 1", sim=0.7)]
+    sumber = agent_core.kumpulkan_sumber(_hasil_dengan("Suhu 2-8 [SOP-03, Bab 2].", potongan))
+    assert [(s["nomor"], s["chunk_id"]) for s in sumber] == [(1, "SOP-03_1"), (1, "SOP-03_0"), (2, "SOP-05_2")]
+    assert sumber[0]["dikutip"] and sumber[1]["dikutip"] and not sumber[2]["dikutip"]
+
+
+def test_sitasi_tanpa_potongan_tidak_mendapat_nomor_dan_nomor_tetap_berurutan():
+    potongan = [_potongan(0, sim=0.6)]
+    sumber = agent_core.kumpulkan_sumber(_hasil_dengan("Palsu [KEB-99, Bab 9]; benar [SOP-03, Bab 2].", potongan))
+    assert [s["nomor"] for s in sumber] == [1]
+
+
+def test_nomor_sumber_tanpa_similarity_diurutkan_paling_akhir():
+    potongan = [{"doc_id": "SOP-01", "bab": "A", "chunk_id": "a", "teks": "x"}, _potongan(1, sim=0.2)]
+    sumber = agent_core.kumpulkan_sumber(_hasil_dengan("Tanpa sitasi.", potongan))
+    assert [(s["nomor"], s["chunk_id"]) for s in sumber] == [(1, "SOP-03_1"), (2, "a")]
+
+
+# --- to_dict / from_dict -----------------------------------------------------------
+
+def test_to_dict_menyimpan_potongan_tanpa_teks_sementara_objek_tetap_lengkap():
+    res, _ = _jalankan([LLMResponse(text="Ok.")], rag_fn=_rag_terlarang, prior_chunks=[_potongan(0)])
+    data = res.to_dict()
+    assert data["retrieved_chunks"] == [{"doc_id": "SOP-03", "judul": "Judul SOP-03", "bab": "Bab 2",
+                                         "chunk_id": "SOP-03_0", "similarity": 0.8}]
+    assert "teks" not in json.dumps(data["retrieved_chunks"])
+    assert res.retrieved_chunks[0]["teks"] == "Isi potongan 0."  # objek di memori tidak terpengaruh
+
+
+def test_from_dict_membaca_transkrip_lama_tanpa_field_baru():
+    lama = Path(__file__).resolve().parent.parent / "results" / "transcripts" / "arsip_lite_prompt_lama" / "S1_rag_mcp_multilangkah.json"
+    data = json.loads(lama.read_text(encoding="utf-8"))
+    assert "durasi_ms" not in data and "retrieved_chunks" not in data  # format sebelum M5
+    res = agent_core.AgentResult.from_dict(data)
+    assert res.question == data["question"] and res.answer == data["answer"]
+    assert res.durasi_ms is None and res.retrieved_chunks == []
+    assert [s.action for s in res.trace] == [s["action"] for s in data["trace"]]
+    assert all(s.durasi_ms is None for s in res.trace)
+
+
+def test_to_dict_lalu_from_dict_bolak_balik():
+    res, _ = _jalankan([LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={"sku": "SKU-001"})]),
+                        LLMResponse(text="Stok 42.")])
+    kembali = agent_core.AgentResult.from_dict(json.loads(json.dumps(res.to_dict())))
+    assert kembali.answer == res.answer and kembali.durasi_ms == res.durasi_ms
+    assert [s.durasi_ms for s in kembali.trace] == [s.durasi_ms for s in res.trace]
+
+
+# --- durasi ---------------------------------------------------------------------------
+
+def test_durasi_langkah_alat_dan_total_tersimpan_di_hasil_dan_transkrip():
+    peristiwa, on_event = _rekam()
+    res, _ = _jalankan([LLMResponse(thought="Menimbang.",
+                                    tool_calls=[ToolCall(name="cek_stok", args={"sku": "SKU-001"})]),
+                        LLMResponse(thought="Selesai.", text="Stok 42.")], on_event=on_event)
+    aksi = [s for s in res.trace if s.action]
+    bukan_aksi = [s for s in res.trace if not s.action]
+    assert aksi and all(isinstance(s.durasi_ms, int) and s.durasi_ms >= 0 for s in aksi)
+    assert bukan_aksi and all(s.durasi_ms is None for s in bukan_aksi)
+    assert isinstance(res.durasi_ms, int) and res.durasi_ms >= aksi[0].durasi_ms
+    assert aksi[0].durasi_ms == next(e["duration_ms"] for e in peristiwa if e["type"] == "tool_end")
+    data = res.to_dict()
+    assert data["durasi_ms"] == res.durasi_ms and data["trace"][0 if res.trace[0].action else 1]["durasi_ms"] is not None
+    import agent_cli
+    md = agent_cli.format_transcript_md(res)
+    assert "**Durasi total**" in md and "**Durasi**:" in md
+
+
+# --- klien MCP yang sudah tersambung ------------------------------------------------
+
+def test_klien_mcp_pinjaman_dipakai_tanpa_dibuka_ditutup_atau_list_tools_ulang():
+    peristiwa, on_event = _rekam()
+
+    async def jalan():
+        async with Client(_mcp()) as klien:
+            alat = await klien.list_tools()
+            hitung = {"list_tools": 0}
+            asli = klien.list_tools
+
+            async def hitung_list_tools(*a, **k):
+                hitung["list_tools"] += 1
+                return await asli(*a, **k)
+
+            klien.list_tools = hitung_list_tools
+            hasil = []
+            for sku in ("SKU-001", "SKU-002"):
+                llm = FakeLLM([LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={"sku": sku})]),
+                               LLMResponse(text=f"Stok {sku} adalah 42.")])
+                hasil.append(await agent_core.run_agent_async(
+                    "Q", llm, mcp_client=klien, mcp_tools=alat, rag_fn=_rag_terlarang, on_event=on_event))
+            return hasil, hitung["list_tools"], klien.is_connected()
+
+    hasil, jumlah_list, masih_terhubung = asyncio.run(jalan())
+    assert [h.stopped_reason for h in hasil] == ["final_answer", "final_answer"]
+    assert [h.trace[0].observation["sku"] for h in hasil] == ["SKU-001", "SKU-002"]
+    assert jumlah_list == 0 and masih_terhubung is True   # tidak ditutup oleh agen
+    assert not [e for e in peristiwa if e["type"] == "mcp_status"]  # status koneksi milik pemanggil
+
+
+def test_klien_mcp_pinjaman_tanpa_mcp_tools_memanggil_list_tools_sekali_per_giliran():
+    async def jalan():
+        async with Client(_mcp()) as klien:
+            res = await agent_core.run_agent_async(
+                "Q", FakeLLM([LLMResponse(text="Ok.")]), mcp_client=klien, rag_fn=_rag_terlarang)
+            return res.stopped_reason
+
+    assert asyncio.run(jalan()) == "final_answer"
+
+
+def test_koneksi_pinjaman_yang_putus_menghasilkan_galat_mcp_bukan_exception():
+    async def jalan():
+        klien = Client(_mcp())
+        await klien.__aenter__()
+        alat = await klien.list_tools()
+        await klien.close()  # koneksi diputus sebelum agen memanggil alat
+        peristiwa = []
+        res = await agent_core.run_agent_async(
+            "Q", FakeLLM([LLMResponse(tool_calls=[ToolCall(name="cek_stok", args={"sku": "SKU-001"})])]),
+            mcp_client=klien, mcp_tools=alat, rag_fn=_rag_terlarang, on_event=peristiwa.append)
+        return res, peristiwa
+
+    res, peristiwa = asyncio.run(jalan())
+    assert res.stopped_reason == "GALAT_MCP" and res.answer == agent_core.PESAN_GALAT["GALAT_MCP"]
+    langkah_alat = [s for s in res.trace if s.action]
+    assert langkah_alat[0].observation["kode"] == "KONEKSI_MCP_PUTUS" and isinstance(langkah_alat[0].durasi_ms, int)
+    assert [e["ok"] for e in peristiwa if e["type"] == "tool_end"] == [False]
+    assert [e["status"] for e in peristiwa if e["type"] == "mcp_status"] == ["error"]
+    assert peristiwa[-1]["type"] == "run_end"
+
+
+def test_panggilan_model_berjalan_di_thread_pekerja_bukan_thread_event_loop():
+    thread_loop = {}
+    thread_model = {}
+
+    def skrip(contents, tools, system_prompt):
+        thread_model["id"] = threading.get_ident()
+        return LLMResponse(text="Ok.")
+
+    async def jalan():
+        thread_loop["id"] = threading.get_ident()
+        return await agent_core.run_agent_async("Q", FakeLLM(skrip), mcp_target=_mcp(), rag_fn=_rag_terlarang)
+
+    assert asyncio.run(jalan()).stopped_reason == "final_answer"
+    assert thread_model["id"] != thread_loop["id"]

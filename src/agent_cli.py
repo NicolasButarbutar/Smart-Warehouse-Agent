@@ -32,6 +32,7 @@ def format_transcript_md(result: AgentResult, max_obs_chars: int = 400) -> str:
         "",
         f"- **Waktu**: {result.timestamp}",
         f"- **Model**: {result.model or '-'}",
+        *([f"- **Durasi total**: {result.durasi_ms} ms"] if result.durasi_ms is not None else []),
         f"- **Status Berhenti**: `{result.stopped_reason}`",
         f"- **Validasi Sitasi**: {'Lolos' if result.citations_valid else 'Gagal'}",
         "",
@@ -49,6 +50,8 @@ def format_transcript_md(result: AgentResult, max_obs_chars: int = 400) -> str:
         if step.action:
             args_str = json.dumps(step.action_input or {}, ensure_ascii=False)
             lines.append(f"- **Action**: `{step.action}({args_str})`")
+            if step.durasi_ms is not None:
+                lines.append(f"- **Durasi**: {step.durasi_ms} ms")
         if step.observation is not None:
             obs_str = (
                 json.dumps(step.observation, ensure_ascii=False)

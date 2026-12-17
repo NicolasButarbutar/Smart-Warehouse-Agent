@@ -8,6 +8,7 @@ import logging
 import re
 import threading
 import time
+from contextlib import AsyncExitStack
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +31,9 @@ MAX_REFORMULATIONS = 2
 MAX_TOOL_RETRIES = 1
 MAX_PRIOR_CHUNKS = 15       # potongan giliran lama yang dibawa ke giliran berikutnya (yang terbaru)
 MAX_HISTORY_MESSAGES = 12   # pesan percakapan terakhir yang dikirim ke model
+BATAS_PING_DETIK = 5.0      # batas waktu ping untuk memastikan koneksi MCP masih hidup
+# Kolom potongan yang disimpan di transkrip (teks lengkapnya sudah ada pada observasi cari_dokumen).
+KUNCI_POTONGAN_TRANSKRIP = ("doc_id", "judul", "bab", "chunk_id", "similarity")
 
 REFUSAL_SENTENCE = (
     "Maaf, informasi tersebut tidak ditemukan dalam basis pengetahuan "
@@ -165,6 +169,7 @@ class TraceStep:
     action: Optional[str] = None
     action_input: Optional[Dict[str, Any]] = None
     observation: Optional[Any] = None
+    durasi_ms: Optional[int] = None  # durasi panggilan alat; None untuk langkah bukan alat
 
 
 @dataclass
@@ -182,12 +187,31 @@ class AgentResult:
     # Semua potongan yang dikenal di akhir giliran (lama + baru, tanpa duplikat chunk_id);
     # dashboard meneruskannya sebagai `prior_chunks` pada giliran berikutnya.
     retrieved_chunks: List[Dict[str, Any]] = field(default_factory=list)
+    durasi_ms: Optional[int] = None  # total satu giliran, termasuk validasi sitasi
     timestamp: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        """Bentuk untuk transkrip JSON. `retrieved_chunks` hanya menyimpan metadata potongan
+        (tanpa teks); objek di memori tetap lengkap karena dipakai sebagai `prior_chunks`."""
+        data = asdict(self)
+        data["retrieved_chunks"] = [
+            {k: c.get(k) for k in KUNCI_POTONGAN_TRANSKRIP} for c in self.retrieved_chunks
+        ]
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "AgentResult":
+        """Membaca transkrip JSON, termasuk transkrip lama yang belum punya field baru."""
+        langkah = [
+            TraceStep(**{k: s.get(k) for k in TraceStep.__dataclass_fields__ if k in s or k in ("step", "thought")})
+            for s in data.get("trace", [])
+        ]
+        kolom = {k: v for k, v in data.items() if k in cls.__dataclass_fields__ and k != "trace"}
+        kolom.setdefault("question", "")
+        kolom.setdefault("answer", "")
+        return cls(trace=langkah, **kolom)
 
 
 def _mcp_tool_to_declaration(tool: Any) -> types.FunctionDeclaration:
@@ -218,6 +242,33 @@ def _extract_mcp_result(call_result: Any) -> Any:
         return {"text": joined}
 
 
+class KoneksiMCPPutus(Exception):
+    """Koneksi ke server alat terputus saat sesi berjalan (bukan galat dari alat itu sendiri)."""
+
+
+async def _koneksi_hidup(klien: Any) -> bool:
+    """True bila klien MCP masih tersambung dan menjawab ping."""
+    try:
+        if not klien.is_connected():
+            return False
+        await asyncio.wait_for(klien.ping(), timeout=BATAS_PING_DETIK)
+        return True
+    except Exception:
+        return False
+
+
+def _siapkan_target(mcp_target: Any) -> Any:
+    """Path/str server menjadi transport stdio; target lain (FastMCP, transport) dipakai apa adanya."""
+    if isinstance(mcp_target, (str, Path)):
+        if not Path(mcp_target).exists():
+            # Dicek lebih dulu: PythonStdioTransport yang gagal dibuat meninggalkan objek setengah jadi
+            # yang memunculkan peringatan saat dibersihkan.
+            raise FileNotFoundError(f"Berkas server alat tidak ditemukan: {mcp_target}")
+        # keep_alive=False: proses server ikut berhenti saat koneksi ditutup.
+        return PythonStdioTransport(mcp_target, keep_alive=False)
+    return mcp_target
+
+
 def _normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text.strip()).lower()
 
@@ -243,16 +294,39 @@ def kumpulkan_sumber(result: "AgentResult") -> List[Dict[str, Any]]:
     """Daftar sumber untuk panel dokumen: semua potongan yang dikenal pada giliran ini.
 
     Setiap item memuat isi potongan (doc_id, judul, bab, chunk_id, teks, similarity) ditambah
-    `sitasi` (teks `[doc_id, bab]`) dan `dikutip` (True bila jawaban memuat sitasi ke bab itu,
-    termasuk potongan yang diambil pada giliran sebelumnya).
+    `sitasi` (teks `[doc_id, bab]`), `dikutip` (True bila jawaban memuat sitasi ke bab itu, termasuk
+    potongan dari giliran sebelumnya), dan `nomor` (int mulai 1) untuk penanda [1], [2] di UI.
+
+    Penomoran per pasangan (doc_id, bab), bukan per potongan: sebuah sitasi `[doc_id, bab]` tidak
+    dapat membedakan potongan-potongan di bab yang sama, sehingga potongan-potongan itu berbagi satu
+    nomor (isi semuanya tetap tampil). Dengan begitu penanda [n] bermakna sama dengan sitasi yang
+    ditulis model. Urutan: yang dikutip lebih dulu sesuai urutan kemunculan sitasinya di jawaban
+    (sitasi yang tidak punya potongan diabaikan), lalu yang tidak dikutip menurut similarity
+    menurun; di dalam satu nomor, potongan diurutkan menurut similarity menurun.
     """
-    dikutip = {(_normalize(d), _normalize(b)) for d, b in CITATION_PATTERN.findall(result.answer)}
-    sumber = []
-    for potongan in result.retrieved_chunks:
-        pasangan = (_normalize(str(potongan.get("doc_id", ""))), _normalize(str(potongan.get("bab", ""))))
-        sumber.append({**potongan,
-                       "sitasi": f"[{potongan.get('doc_id', '')}, {potongan.get('bab', '')}]",
-                       "dikutip": pasangan in dikutip})
+    def pasangan(p: Dict[str, Any]) -> Tuple[str, str]:
+        return (_normalize(str(p.get("doc_id", ""))), _normalize(str(p.get("bab", ""))))
+
+    def kemiripan(p: Dict[str, Any]) -> float:
+        nilai = p.get("similarity")
+        return float(nilai) if isinstance(nilai, (int, float)) else float("-inf")
+
+    ada = {pasangan(p) for p in result.retrieved_chunks}
+    urutan_kutip: List[Tuple[str, str]] = []
+    for d, b in CITATION_PATTERN.findall(result.answer):
+        kunci = (_normalize(d), _normalize(b))
+        if kunci in ada and kunci not in urutan_kutip:
+            urutan_kutip.append(kunci)
+    nomor = {kunci: i for i, kunci in enumerate(urutan_kutip, start=1)}
+    for p in sorted((p for p in result.retrieved_chunks if pasangan(p) not in nomor), key=lambda p: -kemiripan(p)):
+        nomor.setdefault(pasangan(p), len(nomor) + 1)
+
+    sumber = [
+        {**p, "nomor": nomor[pasangan(p)], "sitasi": f"[{p.get('doc_id', '')}, {p.get('bab', '')}]",
+         "dikutip": pasangan(p) in urutan_kutip}
+        for p in result.retrieved_chunks
+    ]
+    sumber.sort(key=lambda s: (s["nomor"], -kemiripan(s)))
     return sumber
 
 
@@ -395,6 +469,8 @@ async def run_agent_async(
     prior_chunks: Optional[List[Dict[str, Any]]] = None,
     on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
     cancel_event: Optional[threading.Event] = None,
+    mcp_client: Any = None,
+    mcp_tools: Optional[Sequence[Any]] = None,
 ) -> AgentResult:
     """Menjalankan loop ReAct secara asinkron dengan klien MCP fastmcp.
 
@@ -412,7 +488,15 @@ async def run_agent_async(
       menghentikan agen.
     - cancel_event: threading.Event; bila di-set, agen berhenti pada titik aman berikutnya
       dengan stopped_reason "DIBATALKAN".
+    - mcp_client: klien MCP yang SUDAH tersambung (milik pemanggil, mis. AgentRuntime); agen memakainya
+      tanpa membuka atau menutup koneksi dan tidak memancarkan event mcp_status. Bila koneksi putus
+      di tengah sesi, hasilnya GALAT_MCP. Harus dipakai pada event loop tempat klien dibuat.
+    - mcp_tools: daftar alat server yang sudah diketahui, supaya list_tools tidak dipanggil tiap giliran.
+
+    Panggilan model dijalankan lewat asyncio.to_thread sehingga event loop tidak terblokir; karena itu
+    on_event (dan on_delta) dapat dipanggil dari thread pekerja dan harus aman lintas thread.
     """
+    t_mulai = time.perf_counter()
     riwayat_pesan = _bangun_riwayat(history)
     system_prompt = build_system_prompt(reference_date, ada_riwayat=bool(riwayat_pesan or prior_chunks))
     trace: List[TraceStep] = []
@@ -460,15 +544,17 @@ async def run_agent_async(
         opsi_llm.update(on_delta=kirim_delta, on_reset=lambda: buang_draf("retry"))
 
     pancarkan("run_start", question=question, model=getattr(llm, "model", None))
+    klien_pinjaman = mcp_client is not None
     try:
-        if isinstance(mcp_target, (str, Path)):
-            # keep_alive=False: proses server ikut berhenti saat sesi selesai.
-            mcp_target = PythonStdioTransport(mcp_target, keep_alive=False)
-        pancarkan("mcp_status", status="connecting")
-        async with Client(mcp_target) as mcp_client:
-            mcp_tools = await mcp_client.list_tools()
-            pancarkan("mcp_status", status="connected", count=len(mcp_tools),
-                      tools=[t.name for t in mcp_tools])
+        async with AsyncExitStack() as tumpukan:
+            if mcp_client is None:
+                pancarkan("mcp_status", status="connecting")
+                mcp_client = await tumpukan.enter_async_context(Client(_siapkan_target(mcp_target)))
+            if mcp_tools is None:
+                mcp_tools = await mcp_client.list_tools()
+            if not klien_pinjaman:
+                pancarkan("mcp_status", status="connected", count=len(mcp_tools),
+                          tools=[t.name for t in mcp_tools])
             declarations = [CARI_DOKUMEN_DECLARATION] + [
                 _mcp_tool_to_declaration(t) for t in mcp_tools
             ]
@@ -487,7 +573,8 @@ async def run_agent_async(
                     stopped_reason = "DIBATALKAN"
                     break
                 pancarkan("step_start", step=step_num, max_steps=max_steps)
-                resp, kegagalan = _minta_llm(llm, contents, gemini_tools, system_prompt, **opsi_llm)
+                resp, kegagalan = await asyncio.to_thread(
+                    _minta_llm, llm, contents, gemini_tools, system_prompt, **opsi_llm)
                 if kegagalan:
                     buang_draf("dibatalkan" if kegagalan.get("kode") == "DIBATALKAN" else "galat")
                     catat_galat(kegagalan)
@@ -610,6 +697,19 @@ async def run_agent_async(
                                 obs = _extract_mcp_result(raw_res)
                             except Exception as exc:
                                 log.exception("Panggilan alat MCP %s gagal", call.name)
+                                if not await _koneksi_hidup(mcp_client):
+                                    obs_putus = galat(
+                                        "KONEKSI_MCP_PUTUS",
+                                        f"Koneksi ke server alat terputus saat memanggil {call.name}.",
+                                        "Sambungkan ulang server alat lalu ulangi pertanyaan.",
+                                    )
+                                    durasi = round((time.perf_counter() - mulai) * 1000)
+                                    trace.append(TraceStep(step=step_num, thought=alasan, action=call.name,
+                                                           action_input=args, observation=obs_putus,
+                                                           durasi_ms=durasi))
+                                    pancarkan("tool_end", step=step_num, action=call.name, action_input=args,
+                                              observation=obs_putus, ok=False, duration_ms=durasi)
+                                    raise KoneksiMCPPutus(f"koneksi putus saat memanggil {call.name}") from exc
                                 obs = galat(
                                     "KESALAHAN_INTERNAL",
                                     f"Alat {call.name} gagal dipanggil ({type(exc).__name__}).",
@@ -619,6 +719,7 @@ async def run_agent_async(
                                 isinstance(obs, dict) and obs.get("ok") is False
                             )
 
+                    durasi = round((time.perf_counter() - mulai) * 1000)
                     trace.append(
                         TraceStep(
                             step=step_num,
@@ -626,13 +727,14 @@ async def run_agent_async(
                             action=call.name,
                             action_input=args,
                             observation=obs,
+                            durasi_ms=durasi,
                         )
                     )
                     thought = None  # satu thought untuk semua panggilan pada putaran yang sama
                     pancarkan(
                         "tool_end", step=step_num, action=call.name, action_input=args, observation=obs,
                         ok=not (isinstance(obs, dict) and obs.get("ok") is False),
-                        duration_ms=round((time.perf_counter() - mulai) * 1000),
+                        duration_ms=durasi,
                     )
                     galat_mcp_terakhir = (
                         (call.name, obs)
@@ -675,7 +777,8 @@ async def run_agent_async(
                 contents.append(
                     types.Content(role="user", parts=[types.Part.from_text(text=fix_prompt)])
                 )
-                fix_resp, kegagalan = _minta_llm(llm, contents, gemini_tools, system_prompt)
+                fix_resp, kegagalan = await asyncio.to_thread(
+                    _minta_llm, llm, contents, gemini_tools, system_prompt)
                 if kegagalan:
                     catat_galat(kegagalan, "Perbaikan sitasi gagal; menerapkan penanganan pasca-validasi.")
                 elif (fix_resp.text or "").strip():
@@ -748,6 +851,7 @@ async def run_agent_async(
         stopped_reason=stopped_reason,
         model=getattr(llm, "model", None),
         retrieved_chunks=list(retrieved_chunks),
+        durasi_ms=round((time.perf_counter() - t_mulai) * 1000),
     )
     pancarkan("answer_final", text=hasil.answer, citations_valid=hasil.citations_valid,
               citation_issues=list(hasil.citation_issues), stopped_reason=hasil.stopped_reason)
