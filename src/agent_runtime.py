@@ -100,9 +100,28 @@ def _giliran_terakhir(contents: Sequence[Any]) -> Tuple[str, List[Tuple[str, Dic
     return pertanyaan, [(f.name, dict(f.args or {}), dict(r.response or {})) for f, r in zip(panggilan, respons)]
 
 
-def _rencana_awal(pertanyaan: str) -> List[ToolCall]:
+_KATA_RUJUKAN = re.compile(r"\b(itu|tersebut|barang\s+ini)\b", re.IGNORECASE)
+
+
+def _sku_riwayat(contents: Sequence[Any]) -> Optional[str]:
+    """Mencari SKU terakhir dari riwayat percakapan sebelum giliran saat ini."""
+    for c in reversed(contents[:-1]):
+        for p in getattr(c, "parts", None) or []:
+            teks = getattr(p, "text", None) or ""
+            m = _POLA_SKU.findall(teks)
+            if m:
+                return m[-1].upper()
+    return None
+
+
+def _rencana_awal(pertanyaan: str, contents: Sequence[Any] = ()) -> List[ToolCall]:
     panggilan: List[ToolCall] = []
-    for sku in dict.fromkeys(m.upper() for m in _POLA_SKU.findall(pertanyaan)):
+    skus = list(dict.fromkeys(m.upper() for m in _POLA_SKU.findall(pertanyaan)))
+    if not skus and _KATA_RUJUKAN.search(pertanyaan):
+        sku_lama = _sku_riwayat(contents)
+        if sku_lama:
+            skus = [sku_lama]
+    for sku in skus:
         panggilan.append(ToolCall("cek_stok", {"alasan": f"Saya perlu data stok {sku}.", "sku": sku}))
     node = [n.upper() for n in _POLA_NODE.findall(pertanyaan)]
     if _KATA_RUTE.search(pertanyaan) and node:
@@ -117,8 +136,9 @@ def _rencana_awal(pertanyaan: str) -> List[ToolCall]:
         panggilan.append(ToolCall("buat_jadwal_shift", {
             "alasan": "Saya perlu menyusun jadwal shift sesuai permintaan.", "n_hari": hari, "slot_per_shift": slot}))
     if _KATA_DOKUMEN.search(pertanyaan) or not panggilan:
+        kueri = f"{pertanyaan} {skus[0]}".strip() if skus and skus[0] not in pertanyaan.upper() else pertanyaan
         panggilan.append(ToolCall("cari_dokumen", {
-            "alasan": "Saya perlu mencari ketentuan tertulis yang relevan.", "kueri": pertanyaan}))
+            "alasan": "Saya perlu mencari ketentuan tertulis yang relevan.", "kueri": kueri}))
     return panggilan
 
 
@@ -130,14 +150,14 @@ def _kalimat_awal(teks: str, maks: int = 260) -> str:
 
 
 def _potongan_relevan(pertanyaan: str, hasil_cari: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """Potongan teratas yang berbagi kata isi dengan pertanyaan; None bila tidak ada dasar."""
+    """Potongan teratas yang berbagi >=2 kata isi dengan pertanyaan; None bila tidak ada dasar."""
     if hasil_cari.get("di_bawah_ambang") or not hasil_cari.get("potongan"):
         return None
     kata = {k for k in re.findall(r"[a-z]{5,}", pertanyaan.lower())} - _KATA_UMUM
     terbaik = None
     for p in hasil_cari["potongan"]:
         irisan = len(kata & set(re.findall(r"[a-z]{5,}", f"{p.get('teks', '')} {p.get('bab', '')}".lower())))
-        if irisan and (terbaik is None or irisan > terbaik[0]):
+        if irisan >= 2 and (terbaik is None or irisan > terbaik[0]):
             terbaik = (irisan, p)
     return terbaik[1] if terbaik else None
 
@@ -172,7 +192,20 @@ def _susun_jawaban(pertanyaan: str, selesai: List[Tuple[str, Dict[str, Any], Dic
         elif nama == "cari_dokumen" and not r.get("ok") is False:
             p = _potongan_relevan(pertanyaan, r)
             if p:
-                baris.append(f"{_kalimat_awal(p.get('teks', ''))} [{p.get('doc_id')}, {p.get('bab')}]")
+                is_cold = any(
+                    res.get("cold") for n2, _, res in selesai if n2 == "cek_stok" and res.get("ok")
+                )
+                kalimat_list = [
+                    k.strip() for k in re.split(r"(?<=[.!?])\s+", re.sub(r"\s+", " ", p.get("teks", "")).strip())
+                    if k.strip()
+                ]
+                if is_cold:
+                    kalimat_list.sort(
+                        key=lambda k: (0 if ("chilled" in k.lower() or "2" in k and "8" in k) else 1)
+                    )
+                dipilih = kalimat_list[:2] if kalimat_list else [_kalimat_awal(p.get("teks", ""))]
+                sitasi = f"[{p.get('doc_id')}, {p.get('bab')}]"
+                baris.append(" ".join(f"{k} {sitasi}" for k in dipilih))
     if not baris and any(n == "buat_jadwal_shift" for n, _, _ in selesai) and jadwal_gagal:
         baris.append(f"Jadwal tidak dapat disusun: {jadwal_gagal[-1][1].get('pesan')} {jadwal_gagal[-1][1].get('saran')}")
     return "\n\n".join(baris) if baris else agent_core.REFUSAL_SENTENCE
@@ -185,7 +218,7 @@ def skrip_demo(contents: List[Any], tools: List[Any], system_prompt: str) -> LLM
     pertanyaan, selesai = _giliran_terakhir(contents)
     thought = "Mode demo: alat dipilih dari kata kunci pertanyaan, tanpa model bahasa."
     if not selesai:
-        return LLMResponse(thought=thought, tool_calls=_rencana_awal(pertanyaan))
+        return LLMResponse(thought=thought, tool_calls=_rencana_awal(pertanyaan, contents))
 
     nama = [n for n, _, _ in selesai]
     gagal = [(a, r) for n, a, r in selesai if n == "buat_jadwal_shift" and r.get("ok") is False
