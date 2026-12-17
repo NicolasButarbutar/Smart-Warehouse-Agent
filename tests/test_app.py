@@ -466,3 +466,41 @@ def test_app_js_menunggu_kartu_sumber_setelah_tab_dibuka():
     assert "percobaan" in APP_JS and "setTimeout(cari" in APP_JS
     assert "preventDefault" in APP_JS
     assert "swa-tab-sumber-button" in APP_JS
+
+
+def test_app_js_has_tooltip_and_cross_tab_click():
+    from ui.app_builder import APP_JS
+
+    assert "swa-tooltip" in APP_JS
+    assert "mouseover" in APP_JS and "focusin" in APP_JS
+    assert "dispatchEvent" in APP_JS
+    assert "Sumber Dokumen" in APP_JS
+
+
+def test_skrip_demo_multiturn_dan_chilled():
+    from google.genai import types
+    import agent_runtime
+
+    contents = [
+        types.Content(role="user", parts=[types.Part.from_text(text="Berapa stok SKU-M003?")]),
+        types.Content(role="model", parts=[types.Part.from_text(text="Stok SKU-M003 ada 10 unit.")]),
+        types.Content(role="user", parts=[types.Part.from_text(text="Kalau barang itu stoknya habis, apa prosedurnya?")]),
+    ]
+    resp = agent_runtime.skrip_demo(contents, [], "")
+    skus = [c.args.get("sku") for c in resp.tool_calls if c.name == "cek_stok"]
+    assert skus == ["SKU-M003"]
+
+    selesai = [
+        ("cek_stok", {"sku": "SKU-M003"}, {"ok": True, "sku": "SKU-M003", "stok": 10, "cold": True}),
+        ("cari_dokumen", {"kueri": "penyimpanan"}, {
+            "di_bawah_ambang": False,
+            "potongan": [{
+                "doc_id": "SOP-03",
+                "bab": "2. Suhu",
+                "teks": "Produk beku disimpan -18 C. Produk chilled disimpan 2-8 C. Catatan tambahan.",
+            }],
+        }),
+    ]
+    jwb = agent_runtime._susun_jawaban("Bagaimana aturan penyimpanan produk chilled?", selesai)
+    assert "chilled" in jwb.lower()
+    assert jwb.count("[SOP-03, 2. Suhu]") == 2

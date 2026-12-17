@@ -143,7 +143,7 @@ def test_format_pesan_galat_semua_kode_detail(kode_detail):
     assert kode_detail in err_html
     assert pesan in err_html
     assert saran in err_html
-    assert "⚠️" in err_html
+    assert "swa-alert-badge" in err_html
 
 
 def test_format_pesan_galat_timeout_dan_penolakan():
@@ -152,7 +152,7 @@ def test_format_pesan_galat_timeout_dan_penolakan():
     assert "TIMEOUT" in t_html and pesan in t_html and saran in t_html
 
     ref_html = format_pesan_galat("PENOLAKAN", agent_core.REFUSAL_SENTENCE)
-    assert "ℹ️ PENOLAKAN" in ref_html and "swa-msg-refusal" in ref_html
+    assert "Informasi tidak tersedia" in ref_html and "swa-msg-refusal" in ref_html
 
 
 def test_titik_status_semua_tingkat_dan_teks_tetap():
@@ -174,3 +174,34 @@ def test_label_kiriman_pada_sku_tanpa_merusak_sitasi_dan_kode():
     assert '<span class="swa-label">ORD-20261001-001</span>' in out
     assert "`SKU-E001`" in out and 'swa-label">SKU-E001' not in out
     assert 'class="swa-cite"' in out and 'data-sumber="1"' in out
+
+
+def test_kartu_sumber_dikelompokkan_satu_per_nomor_dan_catatan_penolakan():
+    html = format_kartu_sumber(
+        [
+            {"nomor": 1, "doc_id": "SOP-05", "judul": "SOP Mutu", "bab": "1. Umum", "teks": "Potongan A.", "similarity": 0.70, "dikutip": False},
+            {"nomor": 1, "doc_id": "SOP-05", "judul": "SOP Mutu", "bab": "1. Umum", "teks": "Potongan B.", "similarity": 0.85, "dikutip": False},
+        ],
+        penolakan=True,
+    )
+    assert html.count('id="sumber-1"') == 1
+    assert "Lihat potongan teks (2)" in html
+    assert "0.850" in html
+    assert "Tidak ada sumber yang dipakai." in html
+
+
+def test_label_awam_dan_tabel_pendek():
+    for kode, judul in [
+        ("PENOLAKAN", "Informasi tidak tersedia"),
+        ("DIBATALKAN", "Proses dihentikan"),
+        ("KUOTA_HABIS", "Kuota model habis"),
+        ("TIMEOUT", "Layanan terlalu lama merespons"),
+        ("GALAT_MCP", "Alat gudang tidak terhubung"),
+    ]:
+        err = format_pesan_galat(kode, "detail")
+        assert judul in err
+        assert f'data-kode="{kode}"' in err
+
+    st = format_status_sistem({"mcp": {}, "kb": {}, "llm": {}, "alat": {}})
+    assert "<th>Terakhir</th><th>Rata-rata</th>" in st
+    assert "Satuan waktu dalam milidetik (ms)." in st
