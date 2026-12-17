@@ -15,7 +15,16 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 import agent_core  # noqa: E402
-from ui.app_builder import APP_JS, build_blocks, chat_handler  # noqa: E402
+from agent_runtime import AgentRuntime  # noqa: E402
+from ui.app_builder import (  # noqa: E402
+    APP_JS,
+    _bangun_pesan_jejak,
+    _runtime_sibuk,
+    _runtime_siap,
+    build_blocks,
+    chat_handler,
+)
+from ui.formatters import konversi_sitasi  # noqa: E402
 
 
 POTONGAN_CONTOH = {
@@ -407,3 +416,52 @@ def test_percakapan_baru_mengosongkan_state():
     assert isinstance(sid, str) and len(sid) >= 16
     _, _, _, _, sid2 = baru_fn()
     assert sid2 != sid
+
+
+def test_metadata_jejak_tanpa_durasi_tidak_memuat_kunci_duration():
+    """Perbaikan: metadata 'duration' tidak boleh None; kunci dihilangkan saat durasi belum diketahui."""
+    pending = _bangun_pesan_jejak([], "pending")
+    assert "duration" not in pending.metadata
+    assert pending.metadata["status"] == "pending"
+    selesai = _bangun_pesan_jejak([], "done", 1.23456)
+    assert selesai.metadata["duration"] == 1.23
+    assert selesai.metadata["title"] == "Jejak Berpikir"
+    nol = _bangun_pesan_jejak([], "done", 0.0)
+    assert nol.metadata["duration"] == 0.0
+    bot = gr.Chatbot(sanitize_html=True, render_markdown=True)
+    for pesan in (pending, selesai, nol):
+        assert bot.postprocess([pesan]) is not None
+
+
+def test_kunci_status_runtime_nyata_dibaca_dengan_benar():
+    """Skema nyata AgentRuntime.status(): runtime.siap dan runtime.sedang_menjawab (bukan 'sibuk')."""
+    st = AgentRuntime(mode="demo").status()
+    assert "sedang_menjawab" in st["runtime"] and "siap" in st["runtime"]
+    assert "sibuk" not in st["runtime"]
+    assert _runtime_siap(st) is False
+    assert _runtime_sibuk(st) is False
+    sibuk = {"runtime": {"siap": True, "sedang_menjawab": True}}
+    assert _runtime_siap(sibuk) is True and _runtime_sibuk(sibuk) is True
+    # kunci lama 'sibuk' di tingkat atas tidak dipakai bila blok 'runtime' ada
+    assert _runtime_sibuk({"runtime": {"siap": True, "sedang_menjawab": False}, "sibuk": True}) is False
+
+
+def test_markup_sitasi_hanya_memakai_atribut_aman_untuk_sanitasi():
+    """Setelah sanitasi Gradio (DOMPurify) tautan harus utuh: hanya href #sumber-N, class, data-*, title."""
+    import re
+
+    sumber = [{"nomor": 3, "doc_id": "SOP-03", "judul": 'SOP "Dingin"', "bab": "2. Suhu"}]
+    hasil = konversi_sitasi("Suhu 2-8 C [SOP-03, 2. Suhu] <b>x</b>", sumber)
+    tag = re.search(r"<a\b[^>]*>", hasil).group(0)
+    atribut = set(re.findall(r'\s([a-z-]+)=', tag))
+    assert atribut == {"href", "class", "data-sumber", "title"}
+    assert 'href="#sumber-3"' in tag and 'data-sumber="3"' in tag
+    assert "onclick" not in hasil and "<b>" not in hasil
+    assert "&quot;Dingin&quot;" in tag
+
+
+def test_app_js_menunggu_kartu_sumber_setelah_tab_dibuka():
+    """Tab tidak aktif dipasang lambat oleh Gradio: JS harus mencari ulang kartu, bukan sekali saja."""
+    assert "percobaan" in APP_JS and "setTimeout(cari" in APP_JS
+    assert "preventDefault" in APP_JS
+    assert "swa-tab-sumber-button" in APP_JS

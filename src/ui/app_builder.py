@@ -93,14 +93,19 @@ document.addEventListener('click', function(e) {
     tabBtn.click();
   }
 
-  setTimeout(() => {
+  // Isi tab yang tidak aktif baru dipasang Gradio setelah tab dipilih, jadi kartu dicari berulang.
+  let percobaan = 0;
+  const cari = () => {
     const target = document.getElementById('sumber-' + num);
     if (target) {
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
       target.classList.add('swa-highlight');
       setTimeout(() => target.classList.remove('swa-highlight'), 1800);
+    } else if (percobaan++ < 30) {
+      setTimeout(cari, 100);
     }
-  }, 60);
+  };
+  setTimeout(cari, 60);
 });
 """
 
