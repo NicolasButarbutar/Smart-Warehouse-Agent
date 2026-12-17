@@ -24,15 +24,16 @@ PALET_TERANG: Dict[str, str] = {
     "taupe": TAUPE,          # garis, bar similarity, ikon sekunder
     "sand": SAND,            # chip sitasi, lencana mode, sorotan
     "sand-hover": "#DDB677",
-    "cream": CREAM,          # latar halaman
-    "paper": "#FFFBF2",      # permukaan kartu dan pesan
+    "cream": "#FBF7EE",      # latar halaman (lebih cerah dari cream tim)
+    "cream-asli": CREAM,     # cream tim #F7EED6, untuk aksen kecil (hover tombol sekunder)
+    "paper": "#FFFEFB",      # permukaan kartu, pesan, kotak chat, dan input
     "ink": "#3B2E27",        # teks utama
     "muted": "#6B5848",      # teks sekunder (kontras >= 4.5:1 di atas paper)
-    "line": "#D9C7AE",       # garis halus kartu
-    "user": "#E7D8C2",       # gelembung pesan pengguna
-    "track": "#EBDDBF",      # alur bar similarity
-    "th": "#D9C7AE",         # header tabel
-    "zebra": "#F7EED6",      # baris selang-seling tabel
+    "line": "#E6D9C6",       # garis halus kartu
+    "user": "#F3E9D8",       # gelembung pesan pengguna
+    "track": "#EFE4D2",      # alur bar similarity
+    "th": "#EEE3D1",         # header tabel
+    "zebra": "#FBF7EE",      # baris selang-seling tabel
     "strong": COCOA,         # judul dan teks aksen kuat
     "ok": "#5B7B3A",         # zaitun: berhasil, dikutip
     "err": "#A6432E",        # merah bata: galat, Stop
@@ -44,6 +45,7 @@ PALET_TERANG: Dict[str, str] = {
 PALET_GELAP: Dict[str, str] = {
     **PALET_TERANG,
     "cream": "#2A211C",
+    "cream-asli": "#4A3B32",
     "paper": "#3A2E27",
     "ink": CREAM,
     "muted": "#D8C3A5",
@@ -146,7 +148,7 @@ def nilai_tema(t: Dict[str, str], g: Dict[str, str]) -> Dict[str, str]:
         "button_primary_border_color": t["cocoa"], "button_primary_border_color_dark": g["taupe"],
         "button_primary_border_color_hover": t["cocoa-hover"], "button_primary_border_color_hover_dark": g["taupe"],
         "button_secondary_background_fill": t["paper"], "button_secondary_background_fill_dark": g["paper"],
-        "button_secondary_background_fill_hover": t["user"], "button_secondary_background_fill_hover_dark": g["user"],
+        "button_secondary_background_fill_hover": t["cream-asli"], "button_secondary_background_fill_hover_dark": g["cream-asli"],
         "button_secondary_text_color": t["ink"], "button_secondary_text_color_dark": g["ink"],
         "button_secondary_text_color_hover": t["ink"], "button_secondary_text_color_hover_dark": g["ink"],
         "button_secondary_border_color": t["taupe"], "button_secondary_border_color_dark": g["taupe"],
@@ -221,7 +223,8 @@ body, .gradio-container { background: var(--swa-cream) !important; color: var(--
 .swa-dot-run { background: var(--swa-run); box-shadow: inset 0 0 0 1px var(--swa-taupe); }
 .swa-dot-err { background: var(--swa-err); }
 
-/* chat: pengguna rata kanan, agen dan jejak berupa kartu paper */
+/* chat: area chat memakai paper; pengguna rata kanan, agen dan jejak berupa kartu paper */
+.swa-chat, .swa-chat .bubble-wrap, .swa-chat .wrapper { background: var(--swa-paper) !important; }
 .swa-chat .user { background: var(--swa-user) !important; border: 1px solid var(--swa-line) !important;
   border-radius: 8px !important; color: var(--swa-ink); text-align: right; }
 .swa-chat .bot { background: var(--swa-paper) !important; border: 1px solid var(--swa-line) !important;

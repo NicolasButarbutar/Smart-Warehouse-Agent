@@ -29,7 +29,9 @@ def _kontras(a: str, b: str) -> float:
 
 def test_palet_inti_dari_tim_dipakai_apa_adanya():
     t = tema.PALET_TERANG
-    assert (t["cocoa"], t["taupe"], t["sand"], t["cream"]) == ("#735C4F", "#A38C76", "#E8C48E", "#F7EED6")
+    assert (t["cocoa"], t["taupe"], t["sand"], t["cream-asli"]) == ("#735C4F", "#A38C76", "#E8C48E", "#F7EED6")
+    assert (t["cream"], t["paper"], t["user"], t["line"]) == ("#FBF7EE", "#FFFEFB", "#F3E9D8", "#E6D9C6")
+    assert (t["track"], t["th"], t["zebra"]) == ("#EFE4D2", "#EEE3D1", "#FBF7EE")
     g = tema.PALET_GELAP
     assert (g["cream"], g["paper"], g["line"], g["ink"], g["muted"]) == ("#2A211C", "#3A2E27", "#5A4A3F", "#F7EED6", "#D8C3A5")
     assert (g["sand"], g["ok"], g["err"]) == ("#E8C48E", "#9DBB72", "#E08B73")
@@ -66,7 +68,7 @@ def test_semua_variabel_tema_gradio_valid_dan_tanpa_biru_bawaan():
     for kunci in nilai:
         assert hasattr(dasar, kunci), kunci
     t = tema.buat_tema()
-    assert t.body_background_fill == "#F7EED6" and t.body_background_fill_dark == "#2A211C"
+    assert t.body_background_fill == "#FBF7EE" and t.body_background_fill_dark == "#2A211C"
     assert t.button_primary_background_fill == "#735C4F"
     assert t.button_cancel_border_color == "#A6432E"
     css = t._get_theme_css()
@@ -89,3 +91,27 @@ def test_kelas_dan_id_yang_dipakai_js_dan_tes_tetap_ada():
     for nama in ("swa-cite", "data-sumber", "sumber-", "swa-highlight", "tab-sumber", "swa-tab-sumber-button"):
         assert nama in APP_JS, nama
     assert "max-width: 900px" in APP_CSS and "column" in APP_CSS
+
+
+def test_mode_terang_cerah_tapi_garis_dan_header_tetap_terbaca():
+    t, g = tema.PALET_TERANG, tema.PALET_GELAP
+    # latar halaman dan permukaan lebih cerah dari palet tim; header tetap pita cocoa dengan teks cream
+    assert _luminans(t["cream"]) > _luminans(tema.CREAM) and _luminans(t["paper"]) > _luminans("#FFFBF2")
+    assert t["cocoa"] == "#735C4F" and t["on-cocoa"] == "#F7EED6"
+    assert ".swa-header {" in tema.CSS_KOMPONEN and "background: var(--swa-cocoa)" in tema.CSS_KOMPONEN
+    # garis kartu tetap terlihat di atas paper dan di atas latar halaman
+    assert _kontras(t["line"], t["paper"]) >= 1.2 and _kontras(t["line"], t["cream"]) >= 1.1
+    # permukaan berurutan dari paling terang: paper >= cream >= user >= track/th
+    assert _luminans(t["paper"]) >= _luminans(t["cream"]) >= _luminans(t["user"]) >= _luminans(t["track"])
+    # mode gelap tidak ikut berubah
+    assert (g["cream"], g["paper"], g["user"], g["line"], g["track"], g["th"], g["zebra"]) == (
+        "#2A211C", "#3A2E27", "#4A3B32", "#5A4A3F", "#4A3B32", "#4A3B32", "#33281F")
+
+
+def test_area_chat_dan_input_memakai_paper_baru():
+    t = tema.buat_tema()
+    for nama in ("block_background_fill", "background_fill_primary", "background_fill_secondary",
+                 "input_background_fill", "input_background_fill_focus", "input_background_fill_hover"):
+        assert getattr(t, nama).lower() == "#fffefb", nama
+    assert ".swa-chat, .swa-chat .bubble-wrap" in tema.CSS_KOMPONEN
+    assert "background: var(--swa-paper) !important" in tema.CSS_KOMPONEN
