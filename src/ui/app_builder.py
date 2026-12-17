@@ -14,7 +14,6 @@ import gradio as gr
 
 import agent_cli
 import agent_core
-from llm_client import FakeLLM, LLMResponse, ToolCall
 from ui.formatters import (
     format_jejak,
     format_kartu_sumber,
@@ -94,122 +93,9 @@ CONTOH_PERTANYAAN = [
     ("Rute DOCK_IN ke R15", "Berikan rute terpendek dari DOCK_IN ke R15."),
     ("Shift & forklift", "Apakah jadwal shift saat ini sudah patuh terhadap aturan operator forklift?"),
     ("Aturan rantai dingin", "Apa aturan suhu untuk penyimpanan barang rantai dingin?"),
-    ("Lanjutan multi-turn", "Lalu bagaimana prosedur jika suhunya menyimpang?"),
+    ("Lanjutan multi-turn", "Kalau barang itu stoknya habis, apa prosedurnya?"),
     ("Di luar domain", "Berapa besaran tunjangan hari raya (THR) karyawan gudang?"),
 ]
-
-
-class DemoRuntime:
-    """Runtime ringan berbasis FakeLLM untuk mode demo & pengujian UI."""
-
-    def __init__(self, mcp_target: Any = None, rag_fn: Any = None) -> None:
-        self.mcp_target = mcp_target
-        self.rag_fn = rag_fn or self._default_rag
-        self.mode = "Demo"
-        self.model = "FakeLLM-Demo"
-        self._lock = threading.Lock()
-        self.siap = True
-        self.alat_stats: Dict[str, Dict[str, Any]] = {}
-
-    @staticmethod
-    def _default_rag(kueri: str, **_kwargs: Any) -> Dict[str, Any]:
-        if "thr" in kueri.lower():
-            return {"kueri": kueri, "top_similarity": 0.12, "di_bawah_ambang": True, "potongan": []}
-        return {
-            "kueri": kueri,
-            "top_similarity": 0.88,
-            "di_bawah_ambang": False,
-            "potongan": [
-                {
-                    "doc_id": "SOP-03",
-                    "judul": "SOP Rantai Dingin",
-                    "bab": "2. Ketentuan Suhu Penyimpanan",
-                    "chunk_id": "SOP-03_2",
-                    "teks": "Produk chilled disimpan pada suhu 2–8 °C dan produk beku pada -18 °C.",
-                    "similarity": 0.88,
-                }
-            ],
-        }
-
-    def status_ringkas(self) -> Dict[str, Any]:
-        return {
-            "mcp": {"tersambung": True, "jumlah_alat": 4, "sejak": "aktif"},
-            "kb": {"siap": True, "dokumen": 6, "chunk": 42, "model": "demo-hash"},
-            "llm": {"mode": self.mode, "model": self.model, "kunci_tersedia": bool(os.getenv("GEMINI_API_KEY"))},
-            "alat": self.alat_stats,
-        }
-
-    def ask(
-        self,
-        question: str,
-        *,
-        history: Optional[List[Dict[str, Any]]] = None,
-        prior_chunks: Optional[List[Dict[str, Any]]] = None,
-        on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
-        cancel_event: Optional[threading.Event] = None,
-    ) -> agent_core.AgentResult:
-        emit = on_event or (lambda _ev: None)
-        t0 = time.perf_counter()
-        if cancel_event and cancel_event.is_set():
-            return agent_core.AgentResult(
-                question=question,
-                answer=agent_core.PESAN_GALAT["DIBATALKAN"],
-                stopped_reason="DIBATALKAN",
-            )
-
-        emit({"type": "step_start", "step": 1, "thought": "Mencari informasi terkait pertanyaan."})
-        if cancel_event and cancel_event.is_set():
-            return agent_core.AgentResult(
-                question=question,
-                answer=agent_core.PESAN_GALAT["DIBATALKAN"],
-                stopped_reason="DIBATALKAN",
-            )
-
-        if "thr" in question.lower():
-            llm = FakeLLM([
-                LLMResponse(text="Cari kebijakan THR.", tool_calls=[ToolCall(name="cari_dokumen", args={"kueri": "tunjangan hari raya"})]),
-                LLMResponse(text=agent_core.REFUSAL_SENTENCE),
-            ])
-        else:
-            llm = FakeLLM([
-                LLMResponse(text="Periksa SOP terkait.", tool_calls=[ToolCall(name="cari_dokumen", args={"kueri": question})]),
-                LLMResponse(text="Berdasarkan SOP, produk chilled disimpan pada suhu 2–8 °C [SOP-03, 2. Ketentuan Suhu Penyimpanan]."),
-            ])
-
-        if self.mcp_target is not None:
-            res = agent_core.run_agent(question, llm, mcp_target=self.mcp_target, rag_fn=self.rag_fn)
-        else:
-            chunks = self.rag_fn(question).get("potongan", [])
-            ans = agent_core.REFUSAL_SENTENCE if "thr" in question.lower() else (
-                "Berdasarkan SOP, produk chilled disimpan pada suhu 2–8 °C [SOP-03, 2. Ketentuan Suhu Penyimpanan]."
-            )
-            res = agent_core.AgentResult(
-                question=question,
-                answer=ans,
-                trace=[agent_core.TraceStep(step=1, thought="Periksa SOP terkait.", action="cari_dokumen", action_input={"kueri": question}, observation={"potongan": chunks})],
-                tools_used=["cari_dokumen"],
-                citations_valid=True,
-                stopped_reason="final_answer",
-            )
-
-        for chunk_idx, step in enumerate(res.trace, start=1):
-            emit({
-                "type": "step_done",
-                "step": chunk_idx,
-                "thought": step.thought,
-                "action": step.action,
-                "action_input": step.action_input,
-                "summary": "Selesai",
-                "durasi_ms": 12.0,
-            })
-        emit({"type": "answer_delta", "delta": res.answer[:24]})
-        emit({"type": "answer_checking"})
-        emit({"type": "answer_final", "answer": res.answer})
-        _ = time.perf_counter() - t0
-        return res
-
-    def simpan_transkrip(self, result: agent_core.AgentResult, sesi_id: str) -> Tuple[Path, Path]:
-        return agent_cli.save_transcript(result, prefix=f"{sesi_id[:8]}_{int(time.time())}")
 
 
 def _bangun_pesan_jejak(langkah: List[Dict[str, Any]], status: str, durasi: Optional[float] = None) -> gr.ChatMessage:
@@ -274,8 +160,9 @@ def chat_handler(
     draf = ""
     t_mulai = time.perf_counter()
 
+    antre_msg = "_menunggu antrean…_\n\n" if runtime.status().get("sibuk") else ""
     yield (
-        base_chat + [_bangun_pesan_jejak(langkah, "pending")],
+        base_chat + ([gr.ChatMessage(role="assistant", content=antre_msg)] if antre_msg else []) + [_bangun_pesan_jejak(langkah, "pending")],
         format_kartu_sumber([]),
         history_state,
         prior_chunks_state,
@@ -292,9 +179,15 @@ def chat_handler(
         etype = ev.get("type")
         if etype == "_eof":
             break
-        if etype == "step_start":
-            langkah.append({"step": ev.get("step"), "thought": ev.get("thought"), "status": "running"})
-        elif etype == "step_done":
+        elif etype == "step_start" or etype == "tool_start":
+            langkah.append({
+                "step": ev.get("step", len(langkah) + 1),
+                "thought": ev.get("thought"),
+                "action": ev.get("action"),
+                "action_input": ev.get("action_input"),
+                "status": "running",
+            })
+        elif etype == "step_done" or etype == "tool_end":
             idx = ev.get("step", len(langkah))
             item = {
                 "step": idx,
@@ -305,7 +198,7 @@ def chat_handler(
                 "durasi_ms": ev.get("durasi_ms"),
                 "status": "error" if ev.get("error") else "ok",
             }
-            if idx <= len(langkah):
+            if 1 <= idx <= len(langkah):
                 langkah[idx - 1] = item
             else:
                 langkah.append(item)
@@ -319,7 +212,9 @@ def chat_handler(
             draf = ev.get("answer", draf)
 
         msgs = base_chat + [_bangun_pesan_jejak(langkah, "pending")]
-        if draf:
+        if etype == "answer_checking":
+            msgs.append(gr.ChatMessage(role="assistant", content=f"_memeriksa sitasi…_\n\n{draf}"))
+        elif draf:
             label = "_draf • sedang ditulis_\n\n" if etype == "answer_delta" else ""
             msgs.append(gr.ChatMessage(role="assistant", content=f"{label}{draf}"))
         yield (
@@ -389,15 +284,24 @@ def build_blocks(runtime: Any) -> gr.Blocks:
         prior_chunks_state = gr.State([])
         sesi_id_state = gr.State(str(uuid.uuid4()))
 
-        st_init = runtime.status_ringkas()
+        st_init = runtime.status()
+        siap_init = bool(st_init.get("siap", True))
+        kunci_ada = bool(st_init.get("llm", {}).get("kunci_tersedia", False))
+        mode_awal = "Gemini" if (st_init.get("llm", {}).get("mode") == "gemini" and kunci_ada) else "Demo"
+        t_start_ui = time.monotonic()
+
         gr.HTML(
             f'<div class="swa-header">'
             f'  <div><h1>Smart Warehouse Agent</h1><p>Kelompok 19 • Asisten Operasional &amp; Kebijakan Gudang</p></div>'
             f'  <div class="swa-badges">'
-            f'    <span class="swa-pill">Mode: {st_init["llm"]["mode"]} ({st_init["llm"]["model"]})</span>'
-            f'    <span class="swa-pill">{"🟢 Siap" if runtime.siap else "🟡 Memuat…"}</span>'
+            f'    <span class="swa-pill">Mode: {st_init.get("llm", {}).get("mode", "demo")} ({st_init.get("llm", {}).get("model", "-")})</span>'
+            f'    <span class="swa-pill">{"🟢 Siap" if siap_init else "🟡 Memuat…"}</span>'
             f'  </div>'
             f'</div>'
+        )
+        startup_banner = gr.Markdown(
+            "" if siap_init else "⏳ Menyambungkan alat… / Memuat basis pengetahuan… (0 detik)",
+            visible=not siap_init,
         )
 
         with gr.Row(elem_classes=["swa-main-row"]):
@@ -413,13 +317,21 @@ def build_blocks(runtime: Any) -> gr.Blocks:
                     msg_box = gr.Textbox(
                         placeholder="Tanyakan stok, rute gudang, atau SOP/kebijakan…",
                         show_label=False,
+                        interactive=siap_init,
                         scale=8,
                     )
-                    btn_kirim = gr.Button("Kirim", variant="primary", scale=1)
+                    btn_kirim = gr.Button("Kirim", variant="primary", interactive=siap_init, scale=1)
                     btn_stop = gr.Button("Stop", variant="stop", interactive=False, scale=1)
                 with gr.Row():
-                    btn_ulangi = gr.Button("Ulangi", size="sm")
-                    btn_baru = gr.Button("Percakapan baru", size="sm")
+                    mode_radio = gr.Radio(
+                        choices=["Gemini", "Demo"] if kunci_ada else ["Demo"],
+                        value=mode_awal,
+                        label="Mode Sesi" if kunci_ada else "Mode Sesi (Gemini nonaktif: GEMINI_API_KEY tidak tersedia)",
+                        interactive=kunci_ada,
+                        scale=4,
+                    )
+                    btn_ulangi = gr.Button("Ulangi", size="sm", scale=1)
+                    btn_baru = gr.Button("Percakapan baru", size="sm", scale=1)
                 with gr.Row():
                     for label, q_text in CONTOH_PERTANYAAN:
                         b = gr.Button(label, size="sm")
@@ -433,7 +345,22 @@ def build_blocks(runtime: Any) -> gr.Blocks:
                         status_html = gr.HTML(format_status_sistem(st_init))
 
         timer = gr.Timer(2.0)
-        timer.tick(lambda: format_status_sistem(runtime.status_ringkas()), outputs=[status_html])
+
+        def _tick_status():
+            st = runtime.status()
+            siap = bool(st.get("siap", True))
+            detik = int(time.monotonic() - t_start_ui)
+            banner_upd = gr.update(value="", visible=False) if siap else gr.update(
+                value=f"⏳ Menyambungkan alat… / Memuat basis pengetahuan… ({detik} detik)", visible=True
+            )
+            return (
+                format_status_sistem(st),
+                banner_upd,
+                gr.update(interactive=siap),
+                gr.update(interactive=siap),
+            )
+
+        timer.tick(_tick_status, outputs=[status_html, startup_banner, msg_box, btn_kirim])
 
         def _submit(msg, ch, hs, pc, sid):
             yield from chat_handler(msg, ch, hs, pc, sid, runtime, cancel_event)

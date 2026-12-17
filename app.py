@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
-from ui.app_builder import APP_CSS, APP_JS, DemoRuntime, build_blocks
+from agent_runtime import AgentRuntime
+from ui.app_builder import APP_CSS, APP_JS, build_blocks
 
 
 def main() -> int:
@@ -19,17 +21,25 @@ def main() -> int:
     parser.add_argument("--share", action="store_true", help="Aktifkan tautan publik Gradio")
     args = parser.parse_args()
 
-    runtime = DemoRuntime()
+    runtime = AgentRuntime(mode="demo" if args.demo else None)
+    runtime.start(tunggu=False)
+    atexit.register(runtime.shutdown)
+
     demo = build_blocks(runtime)
     url = f"http://127.0.0.1:{args.port}"
-    print(f"Menjalankan Smart Warehouse Agent di {url} (mode={runtime.mode})")
-    demo.launch(
-        server_name="127.0.0.1",
-        server_port=args.port,
-        share=bool(args.share),
-        css=APP_CSS,
-        js=APP_JS,
-    )
+    print(f"Menjalankan Smart Warehouse Agent di {url} (mode={'demo' if args.demo else 'auto'})", flush=True)
+    try:
+        demo.launch(
+            server_name="127.0.0.1",
+            server_port=args.port,
+            share=bool(args.share),
+            css=APP_CSS,
+            js=APP_JS,
+        )
+    except KeyboardInterrupt:
+        pass
+    finally:
+        runtime.shutdown()
     return 0
 
 
