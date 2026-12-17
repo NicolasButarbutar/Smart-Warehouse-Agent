@@ -9,6 +9,17 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 CITATION_RE = re.compile(r"\[([A-Za-z0-9_-]+)\s*,\s*([^\]]+)\]")
 MAX_INPUT_CHARS = 2000
+LABEL_RE = re.compile(r"(?<![`\w-])(SKU-[A-Z]\d{3}|ORD-\d{8}-\d{3})(?![`\w-])")
+
+
+def titik_status(tingkat: str, teks: str) -> str:
+    """Lampu status berupa titik warna CSS diikuti teks (tingkat: ok, run, err)."""
+    return f'<span class="swa-dot swa-dot-{tingkat}" aria-hidden="true"></span>{html.escape(teks)}'
+
+
+def _label_kiriman(teks_escape: str) -> str:
+    """Membungkus ID barang/pesanan pada teks biasa sebagai label bergaya kiriman."""
+    return LABEL_RE.sub(r'<span class="swa-label">\1</span>', teks_escape)
 
 
 def _norm(text: str) -> str:
@@ -40,7 +51,7 @@ def konversi_sitasi(teks: str, sumber: List[Dict[str, Any]]) -> str:
     pos = 0
     for match in CITATION_RE.finditer(teks):
         if match.start() > pos:
-            bagian.append(html.escape(teks[pos : match.start()], quote=False))
+            bagian.append(_label_kiriman(html.escape(teks[pos : match.start()], quote=False)))
         doc_id, bab = match.group(1), match.group(2)
         kunci = (_norm(doc_id), _norm(bab))
         if kunci not in peta:
@@ -55,7 +66,7 @@ def konversi_sitasi(teks: str, sumber: List[Dict[str, Any]]) -> str:
             )
         pos = match.end()
     if pos < len(teks):
-        bagian.append(html.escape(teks[pos:], quote=False))
+        bagian.append(_label_kiriman(html.escape(teks[pos:], quote=False)))
     return "".join(bagian)
 
 
@@ -72,7 +83,12 @@ def format_jejak(
     for item in langkah:
         no = item.get("step", "?")
         status = item.get("status", "ok")
-        ikon = "⏳" if status == "running" else ("❌" if status == "error" else "✅")
+        if status == "running":
+            ikon = '<span class="swa-st swa-st-run">⏳</span>'
+        elif status == "error":
+            ikon = '<span class="swa-st swa-st-err">✕</span>'
+        else:
+            ikon = '<span class="swa-st swa-st-ok">✓</span>'
         dur = item.get("durasi_ms")
         dur_str = f" ({dur:.0f} ms)" if isinstance(dur, (int, float)) else ""
         baris.append(f"**Langkah {no}** {ikon}{dur_str}")
@@ -146,21 +162,21 @@ def format_status_sistem(status: Dict[str, Any]) -> str:
     mcp_status = mcp.get("status")
     mcp_ok = (mcp_status == "connected") or bool(mcp.get("tersambung", False))
     if mcp_ok:
-        mcp_lamp = "🟢 Tersambung"
+        mcp_lamp = titik_status("ok", "Tersambung")
     elif mcp_status in ("connecting", "reconnecting"):
-        mcp_lamp = "🟡 Menyambung…"
+        mcp_lamp = titik_status("run", "Menyambung…")
     else:
-        mcp_lamp = "🔴 Terputus"
+        mcp_lamp = titik_status("err", "Terputus")
     mcp_count = mcp["count"] if "count" in mcp else mcp.get("jumlah_alat", 0)
 
     kb_status = kb.get("status")
     kb_ok = (kb_status == "siap") or bool(kb.get("siap", False))
     if kb_ok:
-        kb_lamp = "🟢 Siap"
+        kb_lamp = titik_status("ok", "Siap")
     elif kb_status == "error":
-        kb_lamp = "🔴 Galat"
+        kb_lamp = titik_status("err", "Galat")
     else:
-        kb_lamp = "🟡 Belum siap"
+        kb_lamp = titik_status("run", "Belum siap")
     kb_dok = kb.get("jumlah_dokumen") if kb.get("jumlah_dokumen") is not None else kb.get("dokumen", 0)
     kb_chunk = kb.get("jumlah_chunk") if kb.get("jumlah_chunk") is not None else kb.get("chunk", 0)
     kb_model = kb.get("model_embedding") or kb.get("model") or "-"

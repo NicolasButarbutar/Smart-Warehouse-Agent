@@ -14,64 +14,16 @@ import gradio as gr
 
 import agent_core
 from agent_runtime import buat_llm_demo
+from ui.tema import APP_CSS  # noqa: F401  (diekspor untuk app.py)
 from ui.formatters import (
     format_jejak,
     format_kartu_sumber,
     format_pesan_galat,
     format_status_sistem,
     konversi_sitasi,
+    titik_status,
     validasi_input,
 )
-
-APP_CSS = """
-.swa-header {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-  gap: 12px; padding: 14px 18px; border-radius: 12px;
-  background: linear-gradient(135deg, #0f2942 0%, #0d5c63 100%);
-  color: #f8fafc; margin-bottom: 10px;
-}
-.swa-header h1 { margin: 0; font-size: 1.35rem; font-weight: 700; color: #ffffff; }
-.swa-header p { margin: 2px 0 0; font-size: 0.88rem; color: #cbd5e1; }
-.swa-badges { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.swa-pill {
-  padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600;
-  background: rgba(255,255,255,0.14); color: #f8fafc; border: 1px solid rgba(255,255,255,0.22);
-}
-.swa-source-card {
-  border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 10px;
-  padding: 10px 12px; margin-bottom: 10px; transition: box-shadow 0.25s, border-color 0.25s;
-}
-.swa-source-card.swa-highlight {
-  border-color: #0d9488; box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.28);
-}
-.swa-source-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-.swa-source-num { font-weight: 700; color: #0d9488; }
-.swa-source-id { font-family: monospace; font-size: 0.85rem; opacity: 0.85; }
-.swa-badge { margin-left: auto; font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
-.swa-badge-cited { background: #0d9488; color: #ffffff; }
-.swa-badge-fetched { background: rgba(148, 163, 184, 0.25); }
-.swa-source-title { font-weight: 600; font-size: 0.92rem; }
-.swa-source-bab { font-size: 0.82rem; opacity: 0.8; margin-bottom: 6px; }
-.swa-sim-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-.swa-sim-bar { flex: 1; height: 6px; border-radius: 999px; background: rgba(148, 163, 184, 0.25); overflow: hidden; }
-.swa-sim-fill { height: 100%; background: #0d9488; }
-.swa-sim-val { font-size: 0.78rem; font-family: monospace; }
-.swa-cite {
-  display: inline-block; padding: 0 5px; border-radius: 4px; font-weight: 600;
-  background: rgba(13, 148, 136, 0.16); color: #0d9488; text-decoration: none;
-}
-.swa-alert { border-radius: 10px; padding: 10px 12px; border-left: 4px solid; margin: 4px 0; }
-.swa-msg-error { border-color: #dc2626; background: rgba(220, 38, 38, 0.08); }
-.swa-msg-refusal { border-color: #0284c7; background: rgba(2, 132, 199, 0.08); }
-.swa-alert-title { font-weight: 700; margin-bottom: 4px; }
-.swa-tool-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; margin-top: 8px; }
-.swa-tool-table th, .swa-tool-table td {
-  border-bottom: 1px solid rgba(148, 163, 184, 0.25); padding: 5px 6px; text-align: left;
-}
-@media (max-width: 900px) {
-  .swa-main-row { flex-direction: column !important; }
-}
-"""
 
 APP_JS = """
 document.addEventListener('click', function(e) {
@@ -136,13 +88,13 @@ def _render_header(st: Dict[str, Any]) -> str:
     llm = st.get("llm", {})
     mode = html.escape(str(llm.get("mode", "demo")))
     model = html.escape(str(llm.get("model", "-")))
-    badge_siap = "🟢 Siap" if siap else "🟡 Memuat…"
+    badge_siap = titik_status("ok", "Siap") if siap else titik_status("run", "Memuat…")
     return (
         '<div class="swa-header">'
-        '  <div><h1>Smart Warehouse Agent</h1><p>Kelompok 19 • Asisten Operasional &amp; Kebijakan Gudang</p></div>'
+        '  <div><h1>Smart Warehouse Agent</h1><p><span class="swa-kel">Kelompok 19</span> • Asisten Operasional &amp; Kebijakan Gudang</p></div>'
         '  <div class="swa-badges">'
         f'    <span class="swa-pill">Mode: {mode} ({model})</span>'
-        f'    <span class="swa-pill">{badge_siap}</span>'
+        f'    <span class="swa-pill swa-pill-status">{badge_siap}</span>'
         '  </div>'
         '</div>'
     )
@@ -517,6 +469,7 @@ def build_blocks(runtime: Any) -> gr.Blocks:
                     group_consecutive_messages=True,
                     sanitize_html=True,
                     render_markdown=True,
+                    elem_classes=["swa-chat"],
                 )
                 with gr.Row():
                     msg_box = gr.Textbox(

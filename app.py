@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from agent_runtime import AgentRuntime
 from ui.app_builder import APP_CSS, APP_JS, build_blocks
+from ui.tema import buat_tema
 
 
 def main() -> int:
@@ -33,6 +34,7 @@ def main() -> int:
             server_name="127.0.0.1",
             server_port=args.port,
             share=bool(args.share),
+            theme=buat_tema(),
             css=APP_CSS,
             js=APP_JS,
         )

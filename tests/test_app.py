@@ -170,7 +170,7 @@ def test_build_blocks_locks_input_when_not_ready_and_unlocks_on_tick():
 
     rt._siap = True
     header_html, _, banner_upd2, msg_upd2, btn_upd2 = tick_fn()
-    assert "🟢 Siap" in header_html
+    assert "Siap" in header_html and "swa-dot-ok" in header_html
     assert banner_upd2["visible"] is False
     assert msg_upd2["interactive"] is True and btn_upd2["interactive"] is True
 
@@ -345,7 +345,8 @@ def test_chat_handler_stop_di_tengah_lalu_giliran_berikutnya_normal():
     mode["batal"] = False
     out_next = list(chat_handler("Pertanyaan 2", chat_stop, hist_stop, [], "sesi-stop", rt, cancel_ev))
     chat_next, _, hist_next, _, *_ = out_next[-1]
-    assert "Stok SKU-M003 adalah 100 unit." in chat_next[-1].content
+    import re
+    assert "Stok SKU-M003 adalah 100 unit." in re.sub(r"<[^>]+>", "", chat_next[-1].content)
     assert len(hist_next) == 2
 
 

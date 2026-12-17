@@ -75,9 +75,9 @@ def test_format_jejak_status():
         status_keseluruhan="done",
         durasi_detik=1.25,
     )
-    assert "✅" in md
-    assert "❌" in md
-    assert "⏳" in md
+    assert '<span class="swa-st swa-st-ok">✓</span>' in md
+    assert '<span class="swa-st swa-st-err">✕</span>' in md
+    assert '<span class="swa-st swa-st-run">⏳</span>' in md
     assert "(15 ms)" in md
     assert "Total durasi: 1.25 detik" in md
 
@@ -111,9 +111,9 @@ def test_format_status_sistem_skema_runtime_dan_legacy():
         "llm": {"mode": "demo", "model": "demo (FakeLLM)", "kunci_tersedia": False},
         "alat": {"cek_stok": {"dipanggil": 3, "gagal": 1, "durasi_terakhir_ms": 14, "rata2_ms": 12.5}},
     })
-    assert "🟢 Tersambung" in rt_html
+    assert "swa-dot-ok" in rt_html and "Tersambung" in rt_html
     assert "9 alat" in rt_html
-    assert "🟢 Siap" in rt_html
+    assert "swa-dot-ok" in rt_html and "Siap" in rt_html
     assert "18 dok / 245 chunk" in rt_html
     assert "cek_stok" in rt_html
     assert "12.5" in rt_html
@@ -125,7 +125,7 @@ def test_format_status_sistem_skema_runtime_dan_legacy():
         "llm": {"mode": "Demo", "model": "FakeLLM", "kunci_tersedia": False},
         "alat": {"cari_dokumen": {"dipanggil": 2, "gagal": 0, "terakhir_ms": 12, "rata_ms": 11}},
     })
-    assert "🟢 Tersambung" in legacy_html
+    assert "swa-dot-ok" in legacy_html and "Tersambung" in legacy_html
     assert "cari_dokumen" in legacy_html
 
 
@@ -153,3 +153,24 @@ def test_format_pesan_galat_timeout_dan_penolakan():
 
     ref_html = format_pesan_galat("PENOLAKAN", agent_core.REFUSAL_SENTENCE)
     assert "ℹ️ PENOLAKAN" in ref_html and "swa-msg-refusal" in ref_html
+
+
+def test_titik_status_semua_tingkat_dan_teks_tetap():
+    from ui.formatters import titik_status
+
+    for tingkat, teks in (("ok", "Siap"), ("run", "Menyambung…"), ("err", "Terputus")):
+        out = titik_status(tingkat, teks)
+        assert f"swa-dot-{tingkat}" in out and out.endswith(teks)
+    mati = format_status_sistem({"mcp": {"status": "error"}, "kb": {"status": "error"}, "llm": {}, "alat": {}})
+    assert "swa-dot-err" in mati and "Terputus" in mati and "Galat" in mati
+    proses = format_status_sistem({"mcp": {"status": "connecting"}, "kb": {}, "llm": {}, "alat": {}})
+    assert "swa-dot-run" in proses and "Menyambung…" in proses and "Belum siap" in proses
+
+
+def test_label_kiriman_pada_sku_tanpa_merusak_sitasi_dan_kode():
+    sumber = [{"nomor": 1, "doc_id": "SOP-03", "judul": "SOP", "bab": "2. Suhu"}]
+    out = konversi_sitasi("Stok SKU-M003 aman [SOP-03, 2. Suhu]. Kode `SKU-E001` dan ORD-20261001-001.", sumber)
+    assert '<span class="swa-label">SKU-M003</span>' in out
+    assert '<span class="swa-label">ORD-20261001-001</span>' in out
+    assert "`SKU-E001`" in out and 'swa-label">SKU-E001' not in out
+    assert 'class="swa-cite"' in out and 'data-sumber="1"' in out
