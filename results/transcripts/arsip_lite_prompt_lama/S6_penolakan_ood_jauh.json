@@ -1,0 +1,11 @@
+{
+  "question": "Tips menurunkan berat badan dengan cepat",
+  "answer": "Maaf, informasi tersebut tidak ditemukan dalam basis pengetahuan maupun data operasional gudang yang tersedia.",
+  "trace": [],
+  "tools_used": [],
+  "citations_valid": true,
+  "citation_issues": [],
+  "stopped_reason": "final_answer",
+  "model": "gemini-3.5-flash-lite",
+  "timestamp": "2026-12-12T03:46:15.718155+00:00"
+}
