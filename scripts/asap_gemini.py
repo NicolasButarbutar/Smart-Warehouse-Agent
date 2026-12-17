@@ -58,6 +58,10 @@ def main() -> int:
             urut.append([jenis, 1])
     delta = [t for t, e in peristiwa if e["type"] == "answer_delta"]
     print("\nURUTAN EVENT:", " -> ".join(j if n == 1 else f"{j} x{n}" for j, n in urut))
+    print("LINI MASA EVENT:")
+    for t_ms, e in peristiwa:
+        if e["type"] != "answer_delta":
+            print(f"  {t_ms:6d} ms | {e['type']}" + (f" ({e['action']})" if e.get("action") else ""))
     print(f"PERMINTAAN KE API: {len(permintaan)}")
     for i, r in enumerate(permintaan, 1):
         print(f"  #{i}: {r}")
