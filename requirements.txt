@@ -11,5 +11,8 @@ fastmcp>=2,<3
 google-genai>=1
 python-dotenv>=1
 
+# Milestone 5
+gradio>=6.33,<7
+
 # Pengujian
 pytest>=8.0.0
