@@ -26,7 +26,7 @@ def validasi_input(teks: Optional[str], maks_karakter: int = MAX_INPUT_CHARS) ->
 
 
 def konversi_sitasi(teks: str, sumber: List[Dict[str, Any]]) -> str:
-    """Mengganti sitasi [doc_id, bab] dengan penanda interaktif [n]."""
+    """Mengganti sitasi [doc_id, bab] dengan penanda interaktif [n] secara aman (escape HTML)."""
     if not teks:
         return ""
     peta: Dict[Tuple[str, str], Tuple[int, Dict[str, Any]]] = {}
@@ -36,20 +36,27 @@ def konversi_sitasi(teks: str, sumber: List[Dict[str, Any]]) -> str:
             nomor = int(item.get("nomor", idx))
             peta[kunci] = (nomor, item)
 
-    def _ganti(match: re.Match[str]) -> str:
+    bagian: List[str] = []
+    pos = 0
+    for match in CITATION_RE.finditer(teks):
+        if match.start() > pos:
+            bagian.append(html.escape(teks[pos : match.start()], quote=False))
         doc_id, bab = match.group(1), match.group(2)
         kunci = (_norm(doc_id), _norm(bab))
         if kunci not in peta:
-            return match.group(0)
-        nomor, item = peta[kunci]
-        judul = html.escape(str(item.get("judul", doc_id)), quote=True)
-        bab_esc = html.escape(str(item.get("bab", bab)), quote=True)
-        return (
-            f'<a href="#sumber-{nomor}" class="swa-cite" data-sumber="{nomor}" '
-            f'title="{judul} — {bab_esc}">[{nomor}]</a>'
-        )
-
-    return CITATION_RE.sub(_ganti, teks)
+            bagian.append(html.escape(match.group(0), quote=False))
+        else:
+            nomor, item = peta[kunci]
+            judul = html.escape(str(item.get("judul", doc_id)), quote=True)
+            bab_esc = html.escape(str(item.get("bab", bab)), quote=True)
+            bagian.append(
+                f'<a href="#sumber-{nomor}" class="swa-cite" data-sumber="{nomor}" '
+                f'title="{judul} — {bab_esc}">[{nomor}]</a>'
+            )
+        pos = match.end()
+    if pos < len(teks):
+        bagian.append(html.escape(teks[pos:], quote=False))
+    return "".join(bagian)
 
 
 def format_jejak(
@@ -70,12 +77,12 @@ def format_jejak(
         dur_str = f" ({dur:.0f} ms)" if isinstance(dur, (int, float)) else ""
         baris.append(f"**Langkah {no}** {ikon}{dur_str}")
         if item.get("thought"):
-            baris.append(f"- *Alasan*: {item['thought']}")
+            baris.append(f"- *Alasan*: {html.escape(str(item['thought']), quote=False)}")
         if item.get("action"):
             args_str = json.dumps(item.get("action_input") or {}, ensure_ascii=False)
             baris.append(f"- *Alat*: `{item['action']}({args_str})`")
         if item.get("summary"):
-            baris.append(f"- *Hasil*: {item['summary']}")
+            baris.append(f"- *Hasil*: {html.escape(str(item['summary']), quote=False)}")
         baris.append("")
 
     if durasi_detik is not None and status_keseluruhan == "done":
@@ -136,20 +143,40 @@ def format_status_sistem(status: Dict[str, Any]) -> str:
     llm = status.get("llm", {})
     alat = status.get("alat", {})
 
-    mcp_ok = mcp.get("tersambung", False)
-    mcp_lamp = "🟢 Tersambung" if mcp_ok else "🔴 Terputus"
-    kb_ok = kb.get("siap", False)
-    kb_lamp = "🟢 Siap" if kb_ok else "🟡 Belum siap"
+    mcp_status = mcp.get("status")
+    mcp_ok = (mcp_status == "connected") or bool(mcp.get("tersambung", False))
+    if mcp_ok:
+        mcp_lamp = "🟢 Tersambung"
+    elif mcp_status in ("connecting", "reconnecting"):
+        mcp_lamp = "🟡 Menyambung…"
+    else:
+        mcp_lamp = "🔴 Terputus"
+    mcp_count = mcp["count"] if "count" in mcp else mcp.get("jumlah_alat", 0)
+
+    kb_status = kb.get("status")
+    kb_ok = (kb_status == "siap") or bool(kb.get("siap", False))
+    if kb_ok:
+        kb_lamp = "🟢 Siap"
+    elif kb_status == "error":
+        kb_lamp = "🔴 Galat"
+    else:
+        kb_lamp = "🟡 Belum siap"
+    kb_dok = kb.get("jumlah_dokumen") if kb.get("jumlah_dokumen") is not None else kb.get("dokumen", 0)
+    kb_chunk = kb.get("jumlah_chunk") if kb.get("jumlah_chunk") is not None else kb.get("chunk", 0)
+    kb_model = kb.get("model_embedding") or kb.get("model") or "-"
+
     kunci_ada = "Ya" if llm.get("kunci_tersedia") else "Tidak"
 
     rows = ""
     for nama, stat in sorted(alat.items()):
+        terakhir = stat.get("durasi_terakhir_ms") if "durasi_terakhir_ms" in stat else stat.get("terakhir_ms", "-")
+        rata = stat.get("rata2_ms") if "rata2_ms" in stat else stat.get("rata_ms", "-")
         rows += (
             f"<tr><td><code>{html.escape(nama)}</code></td>"
             f"<td>{stat.get('dipanggil', 0)}</td>"
             f"<td>{stat.get('gagal', 0)}</td>"
-            f"<td>{stat.get('terakhir_ms', '-')}</td>"
-            f"<td>{stat.get('rata_ms', '-')}</td></tr>"
+            f"<td>{terakhir if terakhir is not None else '-'}</td>"
+            f"<td>{rata if rata is not None else '-'}</td></tr>"
         )
     if not rows:
         rows = '<tr><td colspan="5"><em>Belum ada alat dipanggil</em></td></tr>'
@@ -157,9 +184,10 @@ def format_status_sistem(status: Dict[str, Any]) -> str:
     return (
         '<div class="swa-status-panel">'
         f'  <div class="swa-status-block"><strong>MCP</strong>: {mcp_lamp} '
-        f'({mcp.get("jumlah_alat", 0)} alat, sejak {html.escape(str(mcp.get("sejak", "-")))})</div>'
+        f'({mcp_count} alat, sejak {html.escape(str(mcp.get("sejak") or "-"))})</div>'
         f'  <div class="swa-status-block"><strong>Basis Pengetahuan</strong>: {kb_lamp} '
-        f'({kb.get("dokumen", 0)} dok / {kb.get("chunk", 0)} chunk, model: <code>{html.escape(str(kb.get("model", "-")))}</code>)</div>'
+        f'({kb_dok if kb_dok is not None else "-"} dok / {kb_chunk if kb_chunk is not None else "-"} chunk, '
+        f'model: <code>{html.escape(str(kb_model))}</code>)</div>'
         f'  <div class="swa-status-block"><strong>LLM</strong>: {html.escape(str(llm.get("mode", "-")))} '
         f'(<code>{html.escape(str(llm.get("model", "-")))}</code>, kunci tersedia: {kunci_ada})</div>'
         '  <table class="swa-tool-table">'

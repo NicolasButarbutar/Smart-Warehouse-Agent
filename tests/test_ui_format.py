@@ -5,10 +5,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from ui.formatters import (
+import agent_core  # noqa: E402
+from ui.formatters import (  # noqa: E402
     format_jejak,
     format_kartu_sumber,
     format_pesan_galat,
@@ -19,11 +22,17 @@ from ui.formatters import (
 
 
 def test_validasi_input():
-    ok, msg = validasi_input("   ")
+    ok, msg = validasi_input("")
+    assert not ok and "kosong" in msg.lower()
+
+    ok, msg = validasi_input("   \t\n  ")
     assert not ok and "kosong" in msg.lower()
 
     ok, msg = validasi_input("a" * 2001)
     assert not ok and "panjang" in msg.lower()
+
+    ok, msg = validasi_input("a" * 2000)
+    assert ok and len(msg) == 2000
 
     ok, msg = validasi_input("  Berapa stok SKU-M003?  ")
     assert ok and msg == "Berapa stok SKU-M003?"
@@ -36,8 +45,24 @@ def test_konversi_sitasi_ganda_dan_tanpa_sumber():
     teks = "Suhu wajib 2-8 C [SOP-03, 2. Suhu], ulangi [SOP-03, 2. Suhu], dan [KEB-99, 1. Lain]."
     hasil = konversi_sitasi(teks, sumber)
     assert hasil.count('data-sumber="1"') == 2
-    assert 'href="#sumber-1"' in hasil
+    assert hasil.count('href="#sumber-1"') == 2
+    assert 'class="swa-cite"' in hasil
+    assert 'title="SOP Rantai Dingin — 2. Suhu"' in hasil
     assert "[KEB-99, 1. Lain]" in hasil
+
+
+def test_konversi_sitasi_escape_teks_berbahaya_dari_model():
+    sumber = [
+        {"nomor": 1, "doc_id": "SOP-03", "judul": 'Judul <script>x</script>', "bab": 'Bab "1"'},
+    ]
+    teks = 'Aman [SOP-03, Bab "1"] <script>alert(1)</script> <img src=x onerror=alert(2)> <svg onload=alert(3)>'
+    hasil = konversi_sitasi(teks, sumber)
+    assert "<script" not in hasil
+    assert "<img" not in hasil
+    assert "<svg" not in hasil
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in hasil
+    assert "&lt;img src=x onerror=alert(2)&gt;" in hasil
+    assert '<a href="#sumber-1" class="swa-cite"' in hasil
 
 
 def test_format_jejak_status():
@@ -53,28 +78,78 @@ def test_format_jejak_status():
     assert "✅" in md
     assert "❌" in md
     assert "⏳" in md
+    assert "(15 ms)" in md
     assert "Total durasi: 1.25 detik" in md
 
 
+def test_format_jejak_kosong_dan_escape_html():
+    assert "Menunggu" in format_jejak([], status_keseluruhan="pending")
+    assert "Tidak ada langkah" in format_jejak([], status_keseluruhan="done")
+    md = format_jejak([{"step": 1, "thought": "<script>bad()</script>", "summary": "<img onerror=x>", "status": "ok"}])
+    assert "<script" not in md and "<img" not in md
+
+
 def test_format_kartu_sumber():
-    html = format_kartu_sumber(
-        [{"nomor": 1, "doc_id": "SOP-03", "judul": "SOP Rantai Dingin", "bab": "2. Suhu", "teks": "Isi...", "similarity": 0.85, "dikutip": True}]
+    html_out = format_kartu_sumber(
+        [
+            {"nomor": 1, "doc_id": "SOP-03", "judul": "SOP Rantai Dingin", "bab": "2. Suhu", "teks": "Isi...", "similarity": 0.85, "dikutip": True},
+            {"nomor": 2, "doc_id": "SOP-01", "judul": "SOP Inbound", "bab": "1. Masuk", "teks": "Lain...", "similarity": 0.61, "dikutip": False},
+        ]
     )
-    assert 'id="sumber-1"' in html
-    assert "dikutip" in html
-    assert "85%" in html
+    assert 'id="sumber-1"' in html_out
+    assert "dikutip" in html_out
+    assert "diambil" in html_out
+    assert "85%" in html_out
 
 
-def test_format_status_sistem_dan_galat():
-    st_html = format_status_sistem({
+def test_format_status_sistem_skema_runtime_dan_legacy():
+    # Skema asli AgentRuntime.status()
+    rt_html = format_status_sistem({
+        "runtime": {"status": "berjalan", "siap": True, "sedang_menjawab": False},
+        "mcp": {"status": "connected", "count": 9, "sejak": "2026-12-17T09:00:00+00:00"},
+        "kb": {"status": "siap", "jumlah_dokumen": 18, "jumlah_chunk": 245, "model_embedding": "mpnet"},
+        "llm": {"mode": "demo", "model": "demo (FakeLLM)", "kunci_tersedia": False},
+        "alat": {"cek_stok": {"dipanggil": 3, "gagal": 1, "durasi_terakhir_ms": 14, "rata2_ms": 12.5}},
+    })
+    assert "🟢 Tersambung" in rt_html
+    assert "9 alat" in rt_html
+    assert "🟢 Siap" in rt_html
+    assert "18 dok / 245 chunk" in rt_html
+    assert "cek_stok" in rt_html
+    assert "12.5" in rt_html
+
+    # Skema legacy
+    legacy_html = format_status_sistem({
         "mcp": {"tersambung": True, "jumlah_alat": 4, "sejak": "10:00"},
         "kb": {"siap": True, "dokumen": 6, "chunk": 42, "model": "hash"},
         "llm": {"mode": "Demo", "model": "FakeLLM", "kunci_tersedia": False},
         "alat": {"cari_dokumen": {"dipanggil": 2, "gagal": 0, "terakhir_ms": 12, "rata_ms": 11}},
     })
-    assert "Tersambung" in st_html
-    assert "cari_dokumen" in st_html
+    assert "🟢 Tersambung" in legacy_html
+    assert "cari_dokumen" in legacy_html
 
-    err_html = format_pesan_galat("KUOTA_HABIS", "Kuota habis.", "Coba lagi nanti.")
-    assert "KUOTA_HABIS" in err_html
-    assert "Coba lagi nanti." in err_html
+
+@pytest.mark.parametrize("kode_detail", [
+    "KUOTA_HABIS",
+    "KONEKSI_BERMASALAH",
+    "KUNCI_API_TIDAK_VALID",
+    "LAYANAN_SIBUK",
+    "MODEL_TIDAK_TERSEDIA",
+    "GALAT_LAIN",
+])
+def test_format_pesan_galat_semua_kode_detail(kode_detail):
+    pesan, saran = agent_core.PESAN_LLM[kode_detail]
+    err_html = format_pesan_galat(kode_detail, pesan, saran)
+    assert kode_detail in err_html
+    assert pesan in err_html
+    assert saran in err_html
+    assert "⚠️" in err_html
+
+
+def test_format_pesan_galat_timeout_dan_penolakan():
+    pesan, saran = agent_core.PESAN_LLM_TIMEOUT
+    t_html = format_pesan_galat("KONEKSI_BERMASALAH (TIMEOUT)", pesan, saran)
+    assert "TIMEOUT" in t_html and pesan in t_html and saran in t_html
+
+    ref_html = format_pesan_galat("PENOLAKAN", agent_core.REFUSAL_SENTENCE)
+    assert "ℹ️ PENOLAKAN" in ref_html and "swa-msg-refusal" in ref_html
