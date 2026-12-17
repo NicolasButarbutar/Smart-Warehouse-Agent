@@ -109,26 +109,63 @@ def format_jejak(
 def format_kartu_sumber(
     sumber: List[Dict[str, Any]],
     dikutip_set: Optional[Set[Tuple[str, str]]] = None,
+    penolakan: bool = False,
 ) -> str:
-    """Merender kartu HTML untuk daftar sumber dokumen giliran terakhir."""
+    """Merender satu kartu HTML per [n] (doc_id + bab) untuk sumber dokumen."""
     if not sumber:
         return '<div class="swa-empty">Belum ada sumber dokumen pada giliran ini.</div>'
 
-    kartu: List[str] = []
+    grup: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    urutan: List[Tuple[str, str]] = []
     for idx, item in enumerate(sumber, start=1):
-        nomor = int(item.get("nomor", idx))
-        doc_id = html.escape(str(item.get("doc_id", "")))
-        judul = html.escape(str(item.get("judul", "")))
-        bab = html.escape(str(item.get("bab", "")))
-        teks = html.escape(str(item.get("teks", "")))
-        sim = item.get("similarity")
+        doc_id_raw = str(item.get("doc_id", ""))
+        bab_raw = str(item.get("bab", ""))
+        kunci = (_norm(doc_id_raw), _norm(bab_raw))
+        if kunci not in grup:
+            grup[kunci] = {
+                "nomor": int(item.get("nomor", len(urutan) + 1)),
+                "doc_id": doc_id_raw,
+                "judul": str(item.get("judul", "")),
+                "bab": bab_raw,
+                "similarity": item.get("similarity"),
+                "dikutip": bool(item.get("dikutip")) or (dikutip_set is not None and kunci in dikutip_set),
+                "teks_list": [],
+            }
+            urutan.append(kunci)
+        else:
+            sim_baru = item.get("similarity")
+            sim_lama = grup[kunci]["similarity"]
+            if isinstance(sim_baru, (int, float)) and (sim_lama is None or sim_baru > sim_lama):
+                grup[kunci]["similarity"] = sim_baru
+            if item.get("dikutip"):
+                grup[kunci]["dikutip"] = True
+        teks_item = str(item.get("teks", "")).strip()
+        if teks_item:
+            grup[kunci]["teks_list"].append(teks_item)
+
+    ada_dikutip = any(g["dikutip"] for g in grup.values())
+    catatan = ""
+    if penolakan or not ada_dikutip:
+        catatan = (
+            '<div class="swa-sources-note">'
+            "Tidak ada sumber yang dipakai. Potongan berikut ditemukan tetapi tidak relevan."
+            "</div>"
+        )
+
+    kartu: List[str] = [catatan] if catatan else []
+    for kunci in urutan:
+        g = grup[kunci]
+        nomor = g["nomor"]
+        doc_id = html.escape(g["doc_id"])
+        judul = html.escape(g["judul"])
+        bab = html.escape(g["bab"])
+        sim = g["similarity"]
         pct = max(0, min(100, int(round((sim or 0.0) * 100))))
         sim_label = f"{sim:.3f}" if isinstance(sim, (int, float)) else "-"
-
-        kunci = (_norm(str(item.get("doc_id", ""))), _norm(str(item.get("bab", ""))))
-        dikutip = bool(item.get("dikutip")) or (dikutip_set is not None and kunci in dikutip_set)
-        lencana_cls = "swa-badge-cited" if dikutip else "swa-badge-fetched"
-        lencana_txt = "dikutip" if dikutip else "diambil"
+        lencana_cls = "swa-badge-cited" if g["dikutip"] else "swa-badge-fetched"
+        lencana_txt = "dikutip" if g["dikutip"] else "diambil"
+        k_pot = len(g["teks_list"])
+        teks_html = "".join(f"<p>{html.escape(t)}</p>" for t in g["teks_list"])
 
         kartu.append(
             f'<div id="sumber-{nomor}" class="swa-source-card">'
@@ -144,8 +181,8 @@ def format_kartu_sumber(
             f'    <span class="swa-sim-val">{sim_label}</span>'
             f'  </div>'
             f'  <details class="swa-source-details">'
-            f'    <summary>Lihat potongan teks</summary>'
-            f'    <p>{teks}</p>'
+            f'    <summary>Lihat potongan teks ({k_pot})</summary>'
+            f'    {teks_html}'
             f'  </details>'
             f'</div>'
         )
@@ -206,26 +243,46 @@ def format_status_sistem(status: Dict[str, Any]) -> str:
         f'model: <code>{html.escape(str(kb_model))}</code>)</div>'
         f'  <div class="swa-status-block"><strong>LLM</strong>: {html.escape(str(llm.get("mode", "-")))} '
         f'(<code>{html.escape(str(llm.get("model", "-")))}</code>, kunci tersedia: {kunci_ada})</div>'
+        '  <div class="swa-table-wrap">'
         '  <table class="swa-tool-table">'
-        '    <thead><tr><th>Alat</th><th>Dipanggil</th><th>Gagal</th><th>Terakhir (ms)</th><th>Rata-rata (ms)</th></tr></thead>'
+        '    <thead><tr><th>Alat</th><th>Dipanggil</th><th>Gagal</th><th>Terakhir</th><th>Rata-rata</th></tr></thead>'
         f'    <tbody>{rows}</tbody>'
         '  </table>'
+        '  </div>'
+        '  <div class="swa-table-note">Satuan waktu dalam milidetik (ms).</div>'
         '</div>'
     )
 
 
+JUDUL_GALAT_AWAM = {
+    "PENOLAKAN": "Informasi tidak tersedia",
+    "DIBATALKAN": "Proses dihentikan",
+    "KUOTA_HABIS": "Kuota model habis",
+    "KONEKSI_BERMASALAH": "Koneksi bermasalah",
+    "TIMEOUT": "Layanan terlalu lama merespons",
+    "KUNCI_API_TIDAK_VALID": "Kunci API tidak valid",
+    "LAYANAN_SIBUK": "Layanan sedang sibuk",
+    "MODEL_TIDAK_TERSEDIA": "Model tidak tersedia",
+    "GALAT_MCP": "Alat gudang tidak terhubung",
+    "GALAT_RUNTIME": "Sistem belum siap",
+}
+
+
 def format_pesan_galat(kode_detail: str, pesan: str = "", saran: str = "") -> str:
-    """Merender pesan galat atau penolakan dengan ikon dan saran."""
-    is_refusal = kode_detail in {"PENOLAKAN", "DIBATALKAN"}
-    ikon = "ℹ️" if is_refusal else "⚠️"
+    """Merender pesan galat atau penolakan dengan bahasa awam dan saran."""
+    kode = (kode_detail or "GALAT").strip()
+    is_refusal = kode in {"PENOLAKAN", "DIBATALKAN"}
+    ikon = "i" if is_refusal else "!"
     cls = "swa-msg-refusal" if is_refusal else "swa-msg-error"
-    judul = html.escape(kode_detail or "GALAT")
+    judul = html.escape(JUDUL_GALAT_AWAM.get(kode, "Terjadi kendala"))
+    kode_esc = html.escape(kode, quote=True)
     pesan_esc = html.escape(pesan or "Terjadi kendala saat memproses permintaan.")
     saran_html = f'<div class="swa-msg-saran"><strong>Saran:</strong> {html.escape(saran)}</div>' if saran else ""
     return (
-        f'<div class="swa-alert {cls}">'
-        f'  <div class="swa-alert-title">{ikon} {judul}</div>'
+        f'<div class="swa-alert {cls}" data-kode="{kode_esc}">'
+        f'  <div class="swa-alert-title"><span class="swa-alert-badge">{ikon}</span>{judul}</div>'
         f'  <div class="swa-alert-body">{pesan_esc}</div>'
         f'  {saran_html}'
+        f'  <div class="swa-alert-kode">Kode: {kode_esc}</div>'
         f'</div>'
     )
