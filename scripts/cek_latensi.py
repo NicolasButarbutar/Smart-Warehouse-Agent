@@ -1,9 +1,10 @@
 """Ukur latensi dasar layanan Gemini, terpisah dari agen (tanpa alat, tanpa prompt sistem).
 
-Menjalankan tepat tiga permintaan kecil (tanpa percobaan ulang) dan mencetak waktunya:
+Menjalankan tepat empat permintaan kecil (tanpa percobaan ulang) dan mencetak waktunya:
   A. generate_content (tanpa stream), gemini-3.5-flash, thinking_level minimal
   B. generate_content_stream, model dan isi yang sama
   C. seperti A, tetapi gemini-3.5-flash-lite
+  D. seperti B, tetapi gemini-3.5-flash-lite
 Berhenti bila kuota habis (429). Kunci API dibaca dari environment dan tidak pernah dicetak.
 
 Jalankan: uv run python scripts/cek_latensi.py
@@ -23,11 +24,12 @@ from google.genai import types
 
 HOST = "generativelanguage.googleapis.com"
 ISI = "Jawab satu kata: OK"
-BATAS_DETIK = 180.0  # per permintaan; tiga permintaan tetap di bawah 10 menit
+BATAS_DETIK = 140.0  # per permintaan; empat permintaan tetap di bawah 10 menit
 SKENARIO = (
     ("A", "gemini-3.5-flash", False),
     ("B", "gemini-3.5-flash", True),
     ("C", "gemini-3.5-flash-lite", False),
+    ("D", "gemini-3.5-flash-lite", True),
 )
 
 
