@@ -38,12 +38,17 @@ document.addEventListener('click', function(e) {
   const tabBtn =
     document.querySelector('#swa-btn-tab-sumber button, button#swa-btn-tab-sumber') ||
     document.getElementById('swa-btn-tab-sumber') ||
+    document.querySelector('[data-tab-id="tab-sumber"]') ||
+    document.getElementById('swa-tab-sumber-button') ||
     Array.from(document.querySelectorAll('button[role="tab"]')).find(
       (b) => (b.textContent || '').trim() === 'Sumber Dokumen'
     );
   if (tabBtn) {
     console.debug('swa: pindah tab');
     tabBtn.click();
+    if (tabBtn.getAttribute('aria-selected') === 'false') {
+      tabBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    }
   }
 
   // Isi tab yang tidak aktif baru dipasang Gradio setelah tab dipilih, jadi kartu dicari berulang.
