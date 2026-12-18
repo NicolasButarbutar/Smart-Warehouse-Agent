@@ -297,7 +297,10 @@ body, .gradio-container { background: var(--swa-cream) !important; color: var(--
 .swa-tool-table th:nth-child(n+2), .swa-tool-table td:nth-child(n+2) {
   text-align: right; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
-.swa-tool-table td code { white-space: normal; overflow-wrap: anywhere; }
+/* nama alat tidak boleh terpotong di tengah kata; bila sempit, wadah tabel yang digulir */
+.swa-tool-table th, .swa-tool-table td, .swa-tool-table td code {
+  white-space: nowrap; overflow-wrap: normal; word-break: normal;
+}
 
 /* tooltip sitasi */
 .swa-tooltip {
@@ -321,7 +324,6 @@ body, .gradio-container { background: var(--swa-cream) !important; color: var(--
 
 /* tabel status responsif */
 .swa-table-wrap { width: 100%; overflow-x: auto; }
-.swa-tool-table th, .swa-tool-table td { white-space: nowrap; }
 .swa-table-note { font-size: 0.75rem; color: var(--swa-muted); margin-top: 4px; }
 
 /* tab */

@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from ui import tema  # noqa: E402
 from ui.app_builder import APP_CSS, APP_JS  # noqa: E402
+from ui.formatters import format_status_sistem  # noqa: E402
 
 
 def _luminans(hex_warna: str) -> float:
@@ -115,3 +116,15 @@ def test_area_chat_dan_input_memakai_paper_baru():
         assert getattr(t, nama).lower() == "#fffefb", nama
     assert ".swa-chat, .swa-chat .bubble-wrap" in tema.CSS_KOMPONEN
     assert "background: var(--swa-paper) !important" in tema.CSS_KOMPONEN
+
+
+def test_nama_alat_di_tabel_status_tidak_terpotong_di_tengah_kata():
+    css = tema.CSS_KOMPONEN
+    aturan = re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", css, flags=re.S))
+    sel_alat = [isi for pemilih, isi in aturan if ".swa-tool-table td code" in pemilih]
+    assert any("white-space: nowrap" in isi and "overflow-wrap: normal" in isi for isi in sel_alat)
+    for isi in sel_alat:
+        assert "anywhere" not in isi and "white-space: normal" not in isi
+    assert ".swa-table-wrap { width: 100%; overflow-x: auto; }" in css
+    html_status = format_status_sistem({"alat": {"buat_jadwal_shift": {"dipanggil": 1}}})
+    assert html_status.index('class="swa-table-wrap"') < html_status.index("<code>buat_jadwal_shift</code>")
