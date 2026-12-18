@@ -109,6 +109,10 @@ ReAct Agent (src/agent_core.py: Gemini / FakeLLM)
   - `GEMINI_THINKING_BUDGET` = jumlah token berpikir, dipakai bila `GEMINI_THINKING_LEVEL` kosong.
 
   Jalankan ulang aplikasi setelah mengubahnya. Bila tetap lambat, periksa koneksi internet atau jalankan dengan `--demo`.
+- **Streaming lambat (jalur cadangan)**: secara bawaan jawaban diminta lewat *streaming*. Bila potongan pertama belum datang dalam 20 detik, permintaan yang sama diulang tanpa *streaming* dan teksnya tetap ditampilkan bertahap; jejak berpikir mencatat "Jawaban lewat jalur cadangan karena streaming lambat", dan panel Status Sistem menghitungnya. Pengulangan itu memakai **satu permintaan kuota tambahan**. Pengaturan lewat `.env` atau environment:
+  - `GEMINI_STREAM` = `auto` (bawaan, dengan cadangan) / `on` (*streaming* saja) / `off` (tanpa *streaming*; paling hemat bila *streaming* selalu lambat);
+  - `GEMINI_BATAS_CHUNK_PERTAMA_DETIK` = batas tunggu potongan pertama (bawaan `20`). *Stream* yang sudah mulai mengalir tidak dipotong.
+- **Model Flash lambat**: isi `GEMINI_MODEL=gemini-3.5-flash-lite` lalu jalankan ulang. Pada pengukuran satu sampel, model ini menjawab sekitar 3 detik; ketepatan pemanggilan alatnya belum diuji sebanyak Flash.
 - **Startup lambat di laptop RAM kecil**: tunggu lencana `Siap` (1–3 menit) dan tutup aplikasi berat lain.
 - **Port sudah terpakai**: jalankan dengan `--port 7865` (atau port lain yang kosong).
 - **`failed to hardlink file ... incompatible hardlinks (os error 396)`** (folder proyek di OneDrive): sudah diatasi dengan `link-mode = "copy"` di `pyproject.toml`. Bila masih muncul, jalankan di PowerShell:
@@ -125,7 +129,7 @@ ReAct Agent (src/agent_core.py: Gemini / FakeLLM)
 ```bash
 uv run pytest tests/
 ```
-Saat ini terdapat **452 tes** yang mencakup validasi data, algoritma rute/penjadwalan, basis pengetahuan, server MCP, inti agen ReAct, runtime, pemformatan UI, dan antarmuka Gradio.
+Saat ini terdapat **472 tes** yang mencakup validasi data, algoritma rute/penjadwalan, basis pengetahuan, server MCP, inti agen ReAct, runtime, pemformatan UI, dan antarmuka Gradio.
 
 ---
 
