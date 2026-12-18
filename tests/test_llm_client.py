@@ -400,10 +400,10 @@ class ConnectTimeout(Exception):
     pass
 
 
-def test_klien_memasang_batas_waktu_60_detik_lewat_httpoptions_resmi():
+def test_klien_memasang_batas_waktu_120_detik_lewat_httpoptions_resmi():
     klien = GeminiClient(api_key="kunci-uji")
-    assert llm_client.BATAS_WAKTU_PERMINTAAN_DETIK == 60.0 and klien.batas_waktu_detik == 60.0
-    assert klien._client._api_client._http_options.timeout == 60000  # satuan milidetik
+    assert llm_client.BATAS_WAKTU_PERMINTAAN_DETIK == 120.0 and klien.batas_waktu_detik == 120.0
+    assert klien._client._api_client._http_options.timeout == 120000  # satuan milidetik
     assert GeminiClient(api_key="kunci-uji", batas_waktu_detik=12.5)._client._api_client._http_options.timeout == 12500
 
 
@@ -460,7 +460,7 @@ def test_timeout_saat_stream_membuang_draf_lalu_mengulang_sekali():
         if percobaan["n"] == 1:
             def macet():
                 yield _chunk(types.Part(text="Draf "))
-                raise ReadTimeout("tidak ada data selama 60 detik")
+                raise ReadTimeout("tidak ada data sampai batas waktu")
             return macet()
         return iter([_chunk(types.Part(text="Final."))])
 
@@ -469,11 +469,11 @@ def test_timeout_saat_stream_membuang_draf_lalu_mengulang_sekali():
     assert urutan == ["Draf ", "RESET", "Final."] and hasil.text == "Final."
 
 
-def test_kasus_terburuk_satu_panggilan_timeout_sekitar_dua_menit_di_bawah_batas_giliran():
+def test_kasus_terburuk_satu_panggilan_timeout_sekitar_empat_menit_di_bawah_batas_giliran():
     import agent_runtime
 
     terburuk = llm_client.BATAS_WAKTU_PERMINTAAN_DETIK * (1 + llm_client.BATAS_ULANG_TIMEOUT) + llm_client.JEDA_ULANG_JARINGAN[0]
-    assert 120 <= terburuk < 125 and terburuk < agent_runtime.BATAS_GILIRAN_DETIK
+    assert 240 <= terburuk < 245 and terburuk < agent_runtime.BATAS_GILIRAN_DETIK
 
 
 # --- tingkat berpikir ------------------------------------------------------

@@ -36,7 +36,7 @@ ANGGARAN_BERPIKIR_BAWAAN = 512
 # httpx sebagai batas per-fase (menunggu data berikutnya) DAN dikirim sebagai header X-Server-Timeout yang
 # meminta server menghentikan permintaan setelah sebanyak itu; jadi satu permintaan tidak dapat menggantung
 # lebih lama dari ini, tetapi juga satu pembangkitan yang sah lebih panjang dari ini akan dipotong server.
-BATAS_WAKTU_PERMINTAAN_DETIK = 60.0
+BATAS_WAKTU_PERMINTAAN_DETIK = 120.0
 
 # Galat jaringan sementara (putus di tengah, gagal tersambung, waktu habis, 503) diulang; kuota (429) TIDAK.
 # Waktu habis diulang paling banyak sekali supaya kasus terburuk satu panggilan sekitar dua kali batas waktu.
