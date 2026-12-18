@@ -101,6 +101,15 @@ document.addEventListener('click', function(e) {
   document.addEventListener('focusin', (e) => { const l = e.target.closest('a.swa-cite'); if (l) showTip(l); });
   document.addEventListener('mouseout', (e) => { if (e.target.closest('a.swa-cite')) hideTip(); });
   document.addEventListener('focusout', (e) => { if (e.target.closest('a.swa-cite')) hideTip(); });
+
+  const toastMap = { Warning: 'Peringatan', Error: 'Galat', Info: 'Info' };
+  const obs = new MutationObserver(() => {
+    document.querySelectorAll('.toast-title, [class*="toast"] [class*="title"]').forEach((el) => {
+      const t = (el.textContent || '').trim();
+      if (toastMap[t]) el.textContent = toastMap[t];
+    });
+  });
+  if (document.body) obs.observe(document.body, { childList: true, subtree: true });
 })();
 """
 
@@ -275,10 +284,10 @@ def chat_handler(
         except Exception:
             pass
         yield (
-            chat_history,
-            format_kartu_sumber([]),
-            history_state,
-            prior_chunks_state,
+            gr.skip(),
+            gr.skip(),
+            gr.skip(),
+            gr.skip(),
             gr.update(interactive=True),
             gr.update(interactive=True),
             gr.update(interactive=False),
@@ -454,7 +463,20 @@ def chat_handler(
         )
         return
 
-    sumber = _kumpulkan_sumber_dari_hasil(res)
+    sumber_raw = _kumpulkan_sumber_dari_hasil(res)
+    potongan_giliran_ini = {
+        (str(p.get("doc_id", "")).strip().lower(), str(p.get("bab", "")).strip().lower())
+        for st in res.trace
+        if st.action == "cari_dokumen" and isinstance(st.observation, dict)
+        for p in st.observation.get("potongan", [])
+    }
+    sumber = []
+    for item in sumber_raw:
+        kunci = (str(item.get("doc_id", "")).strip().lower(), str(item.get("bab", "")).strip().lower())
+        if kunci in potongan_giliran_ini:
+            sumber.append(item)
+        elif item.get("dikutip"):
+            sumber.append({**item, "dari_sebelumnya": True})
     final_tampil = _format_hasil_akhir(res, sumber)
 
     if res.stopped_reason == "final_answer":
@@ -474,7 +496,7 @@ def chat_handler(
 
     yield (
         base_chat + [_bangun_pesan_jejak(langkah, "done", durasi), gr.ChatMessage(role="assistant", content=final_tampil)],
-        format_kartu_sumber(sumber),
+        format_kartu_sumber(sumber, pesan_kosong="Giliran ini tidak memakai dokumen."),
         new_history,
         new_prior,
         gr.update(value="", interactive=siap_akhir),

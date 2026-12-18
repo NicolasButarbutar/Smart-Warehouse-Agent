@@ -110,10 +110,11 @@ def format_kartu_sumber(
     sumber: List[Dict[str, Any]],
     dikutip_set: Optional[Set[Tuple[str, str]]] = None,
     penolakan: bool = False,
+    pesan_kosong: str = "Belum ada sumber dokumen pada giliran ini.",
 ) -> str:
     """Merender satu kartu HTML per [n] (doc_id + bab) untuk sumber dokumen."""
     if not sumber:
-        return '<div class="swa-empty">Belum ada sumber dokumen pada giliran ini.</div>'
+        return f'<div class="swa-empty">{html.escape(pesan_kosong)}</div>'
 
     grup: Dict[Tuple[str, str], Dict[str, Any]] = {}
     urutan: List[Tuple[str, str]] = []
@@ -129,6 +130,7 @@ def format_kartu_sumber(
                 "bab": bab_raw,
                 "similarity": item.get("similarity"),
                 "dikutip": bool(item.get("dikutip")) or (dikutip_set is not None and kunci in dikutip_set),
+                "dari_sebelumnya": bool(item.get("dari_sebelumnya")),
                 "teks_list": [],
             }
             urutan.append(kunci)
@@ -164,6 +166,7 @@ def format_kartu_sumber(
         sim_label = f"{sim:.3f}" if isinstance(sim, (int, float)) else "-"
         lencana_cls = "swa-badge-cited" if g["dikutip"] else "swa-badge-fetched"
         lencana_txt = "dikutip" if g["dikutip"] else "diambil"
+        prev_badge = '<span class="swa-badge swa-badge-fetched">dari pertanyaan sebelumnya</span>' if g.get("dari_sebelumnya") else ""
         k_pot = len(g["teks_list"])
         teks_html = "".join(f"<p>{html.escape(t)}</p>" for t in g["teks_list"])
 
@@ -172,6 +175,7 @@ def format_kartu_sumber(
             f'  <div class="swa-source-head">'
             f'    <span class="swa-source-num">[{nomor}]</span>'
             f'    <span class="swa-source-id">{doc_id}</span>'
+            f'    {prev_badge}'
             f'    <span class="swa-badge {lencana_cls}">{lencana_txt}</span>'
             f'  </div>'
             f'  <div class="swa-source-title">{judul}</div>'
