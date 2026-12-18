@@ -73,6 +73,20 @@ Jalankan langkah berikut secara berurutan:
 
 ---
 
+## Cara Memakai Dashboard
+
+- **Bertanya**: ketik di kotak chat lalu klik **Kirim** (atau tekan Enter). Tombol contoh di bawahnya hanya mengisi kotak chat, jadi tetap perlu klik **Kirim**. Pertanyaan lanjutan memakai konteks percakapan sebelumnya.
+- **Jejak Berpikir**: buka bagian ini di atas jawaban untuk melihat alasan, alat yang dipanggil beserta argumen dan hasilnya, serta durasi tiap langkah.
+- **Sitasi `[n]`**: arahkan kursor untuk melihat judul dokumen dan babnya; klik untuk membuka panel **Sumber Dokumen** dan menyorot kartu sumbernya.
+- **Status Sistem**: menampilkan status MCP, basis pengetahuan, dan model, serta tabel 10 alat (9 alat MCP dan `cari_dokumen`) berisi jumlah panggilan, jumlah gagal, dan durasi dalam milidetik.
+- **Kontrol**:
+  - **Stop** membatalkan jawaban yang sedang disusun;
+  - **Ulangi** mengirim ulang pertanyaan terakhir yang berhasil dijawab;
+  - **Percakapan baru** mengosongkan chat, sumber, dan konteks percakapan.
+- **Mode Sesi**: **Gemini** memakai model asli. **Demo** memakai model tiruan (`FakeLLM`), sedangkan alat MCP dan ChromaDB tetap asli. Tanpa `GEMINI_API_KEY` hanya mode Demo yang tersedia.
+
+---
+
 ## Contoh Pertanyaan
 
 - *Cek stok*: `Berapa stok SKU-M003 saat ini di gudang?`
@@ -153,6 +167,18 @@ Saat ini terdapat **484 tes** yang mencakup validasi data, algoritma rute/penjad
 
 ## Peran Anggota (Kelompok 19)
 
-- **Nicolas J Grace Butarbutar**: Orkestrasi agen ReAct, integrasi MCP & RAG, serta dashboard Gradio.
-- **Indah Triyuni Siahaan**: Basis data gudang, algoritma pencarian rute (UCS/A*), dan optimasi penjadwalan (CSP).
-- **Swasti Maristella Sihombing**: Pipeline basis pengetahuan (preprocessing, chunking, ChromaDB + BM25), evaluasi, dan runtime agen.
+### Milestone 5
+
+| Nama | NIM | Kontribusi |
+| --- | --- | --- |
+| Swasti Maristella Sihombing | 12S24030 | Event agen (streaming, jejak, multi-turn, Stop), runtime agen (status, transkrip, mode demo), klien Gemini (streaming, retry, pesan galat), dashboard Gradio (chat, jejak berpikir, panel sumber & status), sitasi interaktif, tema tampilan, perbaikan UI bersama Indah, pengujian & perbaikan bersama Nicolas, video demo, laporan, README |
+| Nicolas J Grace Butarbutar | 12S24038 | Integrasi & pengujian sistem, pengujian & perbaikan (uji browser, instalasi di laptop lain, diagnosis latensi Gemini, jalur cadangan streaming), video demo, README, pengumpulan |
+| Indah Triyuni Siahaan | 12S24052 | Perbaikan UI, video demo |
+
+### Milestone 1-4
+
+| Nama | NIM | Peran M1 | Peran M2 | Peran M3 | Peran M4 |
+| --- | --- | --- | --- | --- | --- |
+| Nicolas J Grace Butarbutar | 12S24038 | Search Algorithm Engineer & Repository Maintainer | CSP Solver Developer (AC-3, Backtracking MRV+LCV, Forward Checking) & Repository Maintainer | Pipeline Engineer & Repository Maintainer (Modul embedding, ChromaDB, retriever, CLI, rilis) | Agent Core Engineer (Loop ReAct `agent_core.py`, integrasi Gemini dan adaptor RAG, perekaman thought trace dan transkrip) |
+| Indah Triyuni Siahaan | 12S24052 | Business Analyst & Requirements / Problem Framing | CSP Domain Modeler (Pemodelan Matematis Formal: variabel, domain, batasan C1–C4) & Business Rules Analyst | Corpus & Domain Analyst (Korpus dokumen enterprise, verifikasi proses bisnis, penyusunan kueri uji) | Scenario Testing & Evaluation (Skenario uji agen S1–S7, pemeriksaan transkrip dan perilaku agen) |
+| Swasti Maristella Sihombing | 12S24030 | PEAS, Testing & System Documentation Specialist | Testing Specialist (Unit Tests, Edge Cases, Sensitivity Analysis) & System Documentation | Evaluation & Documentation Specialist (Benchmark temu balik, pengujian, analisis hasil, laporan teknis) | Environment, MCP Server, Testing & Release (Setup lingkungan, basis data SQLite, server FastMCP 9 alat dengan validasi dan galat terstruktur, pengujian skenario, README dan rilis v0.4) |
