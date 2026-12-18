@@ -398,6 +398,8 @@ def _find_unretrieved_citations(
 def validate_citations(
     answer: str,
     retrieved_chunks: List[Dict[str, Any]],
+    *,
+    cek_tanpa_sitasi: Optional[bool] = None,
 ) -> Tuple[bool, List[str]]:
     """Memvalidasi bahwa semua sitasi [doc_id, bab] berasal dari potongan yang diambil."""
     issues = [
@@ -407,7 +409,8 @@ def validate_citations(
 
     found = CITATION_PATTERN.findall(answer)
     is_refusal = REFUSAL_SENTENCE.lower() in answer.lower()
-    if retrieved_chunks and not found and not is_refusal:
+    perlu_cek = bool(retrieved_chunks) if cek_tanpa_sitasi is None else cek_tanpa_sitasi
+    if perlu_cek and not found and not is_refusal:
         issues.append("Jawaban menggunakan konteks dokumen tanpa menyertakan sitasi [doc_id, bab].")
 
     return len(issues) == 0, issues
@@ -612,6 +615,7 @@ async def run_agent_async(
                 types.Content(role="user", parts=[types.Part.from_text(text=question)])
             ]
 
+            new_chunks_taken = False
             for step_num in range(1, max_steps + 1):
                 if diminta_berhenti():
                     stopped_reason = "DIBATALKAN"
@@ -719,6 +723,8 @@ async def run_agent_async(
                             if "di_bawah_ambang" in obs:
                                 rag_below_threshold_pending = bool(obs["di_bawah_ambang"])
                             retrieved_chunks = gabung_potongan(retrieved_chunks, obs.get("potongan", []))
+                            if obs.get("potongan"):
+                                new_chunks_taken = True
                     else:
                         if mcp_retry_pending.get(call.name) and (
                             mcp_retries_used.get(call.name, 0) >= MAX_TOOL_RETRIES
@@ -807,7 +813,9 @@ async def run_agent_async(
                 citations_valid, citation_issues = True, []
             else:
                 pancarkan("answer_checking", text=final_answer)
-                citations_valid, citation_issues = validate_citations(final_answer, retrieved_chunks)
+                citations_valid, citation_issues = validate_citations(
+                    final_answer, retrieved_chunks, cek_tanpa_sitasi=new_chunks_taken
+                )
 
             if not citations_valid:
                 sitasi_sah = sorted({
@@ -839,7 +847,7 @@ async def run_agent_async(
                         )
                     )
                     citations_valid, citation_issues = validate_citations(
-                        final_answer, retrieved_chunks
+                        final_answer, retrieved_chunks, cek_tanpa_sitasi=new_chunks_taken
                     )
 
                 if not citations_valid:
