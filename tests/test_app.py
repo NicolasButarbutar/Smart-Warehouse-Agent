@@ -394,11 +394,12 @@ def test_ulangi_mengganti_giliran_lama():
     kirim_fn = _cari_fn(demo, "kirim")
     ulangi_fn = _cari_fn(demo, "ulangi")
 
-    out1 = list(kirim_fn("Berapa stok SKU-M003?", [], [], [], "sesi-u", "Demo"))[-1]
+    catatan = {}
+    out1 = list(kirim_fn("Berapa stok SKU-M003?", [], [], [], "sesi-u", "Demo", catatan))[-1]
     ch1, _, hs1, pc1, *_ = out1
     assert len(hs1) == 2 and "Jawaban versi #1." in ch1[-1].content
 
-    out2 = list(ulangi_fn(hs1, ch1, pc1, "sesi-u", "Demo"))[-1]
+    out2 = list(ulangi_fn(hs1, ch1, pc1, "sesi-u", "Demo", catatan))[-1]
     ch2, _, hs2, _, *_ = out2
     assert len(hs2) == 2
     assert len(ch2) == 3  # 1 user + 1 jejak + 1 assistant
@@ -577,3 +578,138 @@ def test_catatan_jalur_cadangan_muncul_di_jejak_dan_status():
     status = format_status_sistem({"llm": {"mode": "gemini", "cadangan": 2, "stream": "auto"}})
     assert "jalur cadangan dipakai 2 kali" in status
     assert "jalur cadangan" not in format_status_sistem({"llm": {"mode": "demo"}})
+
+
+
+# --- tombol Ulangi: apa pun hasil giliran terakhir -------------------------
+
+
+def _lewat_gradio(chat):
+    """Bentuk chat seperti yang benar-benar dikirim balik browser ke handler."""
+    bot = gr.Chatbot()
+    return bot.preprocess(bot.postprocess(chat))
+
+
+class _Skenario:
+    """Runtime tiruan yang hasilnya per panggilan diatur: "ok", "galat", atau "batal"."""
+
+    def __init__(self, *hasil):
+        self.hasil = list(hasil)
+        self.panggilan = []
+        self.runtime = _FakeRuntime(ask_fn=self._ask)
+        demo = build_blocks(self.runtime)
+        self.kirim_fn = _cari_fn(demo, "kirim")
+        self.ulangi_fn = _cari_fn(demo, "ulangi")
+        self.baru_fn = _cari_fn(demo, "baru")
+        self.catatan, self.chat, self.riwayat, self.potongan = {}, [], [], []
+
+    def _ask(self, question, *, history=None, on_event=None, **kw):
+        self.panggilan.append((question, [m["content"] for m in history or []]))
+        jenis = self.hasil.pop(0)
+        if on_event:
+            on_event({"type": "answer_delta", "text": "draf"})
+        alasan = {"ok": "final_answer", "galat": "GALAT_LLM", "batal": "DIBATALKAN"}[jenis]
+        teks = f"Jawaban {question}" if jenis == "ok" else f"Gagal ({jenis})"
+        return agent_core.AgentResult(question=question, answer=teks, stopped_reason=alasan)
+
+    def _terapkan(self, keluaran):
+        chat, _, riwayat, potongan, *_ = keluaran[-1]
+        self.chat, self.riwayat, self.potongan = _lewat_gradio(chat), riwayat, potongan
+        return keluaran
+
+    def kirim(self, teks):
+        return self._terapkan(list(self.kirim_fn(
+            teks, self.chat, self.riwayat, self.potongan, "s", "Demo", self.catatan)))
+
+    def ulangi(self):
+        return self._terapkan(list(self.ulangi_fn(
+            self.riwayat, self.chat, self.potongan, "s", "Demo", self.catatan)))
+
+    def pertanyaan_di_chat(self):
+        from ui.app_builder import _teks_pesan
+
+        return [_teks_pesan(m) for m in self.chat if m["role"] == "user"]
+
+
+def test_ulangi_setelah_berhasil_mengganti_giliran_dengan_konteks_yang_sama():
+    sk = _Skenario("ok", "ok", "ok")
+    sk.kirim("Satu")
+    sk.kirim("Dua")
+    sk.ulangi()
+    assert sk.panggilan[-1] == ("Dua", ["Satu", "Jawaban Satu"])  # tanpa jawaban lama "Dua"
+    assert sk.pertanyaan_di_chat() == ["Satu", "Dua"]
+    assert [m["content"] for m in sk.riwayat] == ["Satu", "Jawaban Satu", "Dua", "Jawaban Dua"]
+
+
+@pytest.mark.parametrize("hasil_gagal", ["galat", "batal"])
+def test_ulangi_setelah_gagal_mengirim_pertanyaan_yang_gagal_tanpa_dobel(hasil_gagal):
+    sk = _Skenario("ok", hasil_gagal, "ok")
+    sk.kirim("Satu")
+    sk.kirim("Dua")
+    assert [m["content"] for m in sk.riwayat] == ["Satu", "Jawaban Satu"]
+    sk.ulangi()
+    assert sk.panggilan[-1] == ("Dua", ["Satu", "Jawaban Satu"])
+    assert sk.pertanyaan_di_chat() == ["Satu", "Dua"]
+    assert f"Gagal ({hasil_gagal})" not in str(sk.chat)
+    assert [m["content"] for m in sk.riwayat] == ["Satu", "Jawaban Satu", "Dua", "Jawaban Dua"]
+
+
+def test_ulangi_yang_gagal_lagi_tidak_menambah_giliran_atau_riwayat():
+    sk = _Skenario("galat", "galat", "ok")
+    sk.kirim("Satu")
+    sk.ulangi()
+    assert sk.pertanyaan_di_chat() == ["Satu"] and sk.riwayat == []
+    sk.ulangi()
+    assert sk.pertanyaan_di_chat() == ["Satu"] and len(sk.riwayat) == 2
+
+
+def test_ulangi_setelah_stop_yang_menghentikan_generator():
+    """Gradio membatalkan generator saat Stop: keluaran akhir tidak pernah sampai ke browser."""
+    sk = _Skenario("ok", "batal", "ok")
+    sk.kirim("Satu")
+    berjalan = sk.kirim_fn("Dua", sk.chat, sk.riwayat, sk.potongan, "s", "Demo", sk.catatan)
+    next(berjalan)                       # pertanyaan tampil, jawaban belum mulai
+    tampil_terakhir = next(berjalan)[0]  # draf sedang mengalir
+    assert "draf" in str(tampil_terakhir)
+    berjalan.close()                     # Stop: sisa generator tidak pernah dijalankan
+    assert len(sk.panggilan) == 2
+    sk.chat = _lewat_gradio(tampil_terakhir)
+    sk.ulangi()
+    assert sk.panggilan[-1] == ("Dua", ["Satu", "Jawaban Satu"])
+    assert sk.pertanyaan_di_chat() == ["Satu", "Dua"]
+    assert "draf" not in str(sk.chat) and "Jawaban Dua" in str(sk.chat)
+    assert [m["content"] for m in sk.riwayat] == ["Satu", "Jawaban Satu", "Dua", "Jawaban Dua"]
+
+
+def test_ulangi_tidak_menghapus_giliran_lain_bila_pertanyaan_belum_tampil():
+    """Stop ditekan sebelum pertanyaan muncul di chat: giliran sebelumnya tidak boleh hilang."""
+    sk = _Skenario("ok", "ok")
+    sk.kirim("Satu")
+    sk.catatan.update(pertanyaan="Dua", riwayat=list(sk.riwayat), potongan=[])
+    sk.ulangi()
+    assert sk.pertanyaan_di_chat() == ["Satu", "Dua"]
+
+
+def test_ulangi_saat_chat_kosong_atau_setelah_percakapan_baru_tidak_berbuat_apa_apa():
+    sk = _Skenario("ok")
+    keluaran = list(sk.ulangi_fn([], [], [], "s", "Demo", sk.catatan))
+    assert keluaran == [tuple(gr.skip() for _ in range(7))] and sk.panggilan == []
+    sk.kirim("Satu")
+    sk.baru_fn(sk.catatan)
+    assert sk.catatan == {}
+    keluaran = list(sk.ulangi_fn([], [], [], "s", "Demo", sk.catatan))
+    assert keluaran == [tuple(gr.skip() for _ in range(7))] and len(sk.panggilan) == 1
+
+
+def test_catatan_giliran_terpasang_pada_semua_event_dan_bertahan_per_sesi():
+    from gradio.state_holder import SessionState
+
+    demo = build_blocks(_FakeRuntime())
+    masukan = {f.api_name: f.inputs for f in demo.fns.values() if f.api_name in {"kirim", "submit", "ulangi", "baru"}}
+    states = {blok for blok in masukan["kirim"] if isinstance(blok, gr.State) and blok.value == {}}
+    assert len(states) == 1
+    state = states.pop()
+    assert all(state in masukan[nama] for nama in ("kirim", "submit", "ulangi", "baru"))
+    sesi_a, sesi_b = SessionState(demo), SessionState(demo)
+    sesi_a[state._id]["pertanyaan"] = "A"
+    assert sesi_a[state._id] == {"pertanyaan": "A"} and sesi_b[state._id] == {}

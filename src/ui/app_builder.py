@@ -238,13 +238,27 @@ def _bangun_pesan_jejak(
     )
 
 
-def _potong_giliran_terakhir(ch: List[Any]) -> List[Any]:
+def _teks_pesan(item: Any) -> str:
+    """Teks sebuah pesan chat; Gradio mengirim balik isi sebagai daftar bagian, bukan string."""
+    isi = item.get("content") if isinstance(item, dict) else getattr(item, "content", None)
+    if isinstance(isi, str):
+        return isi
+    bagian = isi if isinstance(isi, list) else [isi]
+    return "".join(str((b.get("text") if isinstance(b, dict) else getattr(b, "text", "")) or "") for b in bagian)
+
+
+def _potong_giliran(ch: List[Any], pertanyaan: str) -> List[Any]:
+    """Membuang giliran terakhir dari chat bila memang berisi `pertanyaan`; selain itu chat dibiarkan.
+
+    Pemeriksaan teks mencegah giliran lain terhapus, misalnya bila Stop ditekan sebelum pertanyaan
+    sempat tampil.
+    """
     items = list(ch or [])
     for i in range(len(items) - 1, -1, -1):
         role = items[i].get("role") if isinstance(items[i], dict) else getattr(items[i], "role", None)
         if role == "user":
-            return items[:i]
-    return []
+            return items[:i] if _teks_pesan(items[i]).strip() == pertanyaan else items
+    return items
 
 
 def chat_handler(
@@ -256,8 +270,18 @@ def chat_handler(
     runtime: Any,
     cancel_event: Optional[threading.Event] = None,
     mode_pilihan: Optional[str] = None,
+    catatan_giliran: Optional[Dict[str, Any]] = None,
 ) -> Generator[Tuple[List[Any], str, List[Dict[str, Any]], List[Dict[str, Any]], Any, Any, Any], None, None]:
     """Generator sinkron untuk streaming jawaban agen ke UI Gradio."""
+    if catatan_giliran is not None:
+        ada, pertanyaan = validasi_input(message)
+        if ada:
+            # Dicatat di awal giliran supaya "Ulangi" tetap tahu pertanyaannya walau giliran ini gagal
+            # atau dibatalkan Stop (generator dihentikan sebelum sampai ke akhir). Riwayat dan potongan
+            # disimpan seperti sebelum giliran ini, sehingga pengulangan memakai konteks yang sama.
+            catatan_giliran.update(pertanyaan=pertanyaan, riwayat=list(history_state or []),
+                                   potongan=list(prior_chunks_state or []))
+
     st_now = runtime.status()
     siap_now = _runtime_siap(st_now)
     if not siap_now:
@@ -525,6 +549,7 @@ def build_blocks(runtime: Any) -> gr.Blocks:
         history_state = gr.State([])
         prior_chunks_state = gr.State([])
         sesi_id_state = gr.State(str(uuid.uuid4()))
+        catatan_state = gr.State({})  # pertanyaan terakhir per sesi browser, diubah di tempat
 
         st_init = runtime.status()
         siap_init = _runtime_siap(st_init)
@@ -613,18 +638,19 @@ def build_blocks(runtime: Any) -> gr.Blocks:
 
         timer.tick(_tick_status, outputs=[header_html, status_html, startup_banner, msg_box, btn_kirim], api_name="status_sistem")
 
-        def _submit(msg, ch, hs, pc, sid, mode_sel):
-            yield from chat_handler(msg, ch, hs, pc, sid, runtime, cancel_event, mode_pilihan=mode_sel)
+        def _submit(msg, ch, hs, pc, sid, mode_sel, catatan=None):
+            yield from chat_handler(msg, ch, hs, pc, sid, runtime, cancel_event, mode_pilihan=mode_sel,
+                                    catatan_giliran=catatan)
 
         ev_send = btn_kirim.click(
             _submit,
-            inputs=[msg_box, chatbot, history_state, prior_chunks_state, sesi_id_state, mode_radio],
+            inputs=[msg_box, chatbot, history_state, prior_chunks_state, sesi_id_state, mode_radio, catatan_state],
             outputs=[chatbot, sumber_html, history_state, prior_chunks_state, msg_box, btn_kirim, btn_stop],
             api_name="kirim",
         )
         ev_enter = msg_box.submit(
             _submit,
-            inputs=[msg_box, chatbot, history_state, prior_chunks_state, sesi_id_state, mode_radio],
+            inputs=[msg_box, chatbot, history_state, prior_chunks_state, sesi_id_state, mode_radio, catatan_state],
             outputs=[chatbot, sumber_html, history_state, prior_chunks_state, msg_box, btn_kirim, btn_stop],
             api_name="submit",
         )
@@ -634,35 +660,38 @@ def build_blocks(runtime: Any) -> gr.Blocks:
 
         btn_stop.click(_stop, cancels=[ev_send, ev_enter], api_name="stop")
 
-        def _baru():
+        def _baru(catatan=None):
+            if catatan is not None:
+                catatan.clear()
             return [], format_kartu_sumber([]), [], [], str(uuid.uuid4())
 
         btn_baru.click(
             _baru,
+            inputs=[catatan_state],
             outputs=[chatbot, sumber_html, history_state, prior_chunks_state, sesi_id_state],
             api_name="baru",
         )
 
-        def _ulangi(hs, ch, pc, sid, mode_sel):
-            last_q = next((m["content"] for m in reversed(hs or []) if m.get("role") == "user"), "")
-            if not last_q:
-                siap = _runtime_siap(runtime.status())
-                yield ch, format_kartu_sumber([]), hs, pc, gr.update(interactive=siap), gr.update(interactive=siap), gr.update(interactive=False)
+        def _ulangi(hs, ch, pc, sid, mode_sel, catatan=None):
+            pertanyaan = (catatan or {}).get("pertanyaan")
+            if not pertanyaan:  # belum ada pertanyaan: tidak ada yang berubah
+                yield tuple(gr.skip() for _ in range(7))
                 return
             yield from chat_handler(
-                last_q,
-                _potong_giliran_terakhir(ch),
-                hs[:-2] if len(hs) >= 2 else [],
-                pc,
+                pertanyaan,
+                _potong_giliran(ch, pertanyaan),
+                list(catatan.get("riwayat") or []),
+                list(catatan.get("potongan") or []),
                 sid,
                 runtime,
                 cancel_event,
                 mode_pilihan=mode_sel,
+                catatan_giliran=catatan,
             )
 
         btn_ulangi.click(
             _ulangi,
-            inputs=[history_state, chatbot, prior_chunks_state, sesi_id_state, mode_radio],
+            inputs=[history_state, chatbot, prior_chunks_state, sesi_id_state, mode_radio, catatan_state],
             outputs=[chatbot, sumber_html, history_state, prior_chunks_state, msg_box, btn_kirim, btn_stop],
             api_name="ulangi",
         )

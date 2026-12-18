@@ -81,7 +81,7 @@ Jalankan langkah berikut secara berurutan:
 - **Status Sistem**: menampilkan status MCP, basis pengetahuan, dan model, serta tabel 10 alat (9 alat MCP dan `cari_dokumen`) berisi jumlah panggilan, jumlah gagal, dan durasi dalam milidetik.
 - **Kontrol**:
   - **Stop** membatalkan jawaban yang sedang disusun;
-  - **Ulangi** mengirim ulang pertanyaan terakhir yang berhasil dijawab;
+  - **Ulangi** mengirim ulang pertanyaan terakhir yang Anda ajukan, baik yang berhasil, gagal, maupun dihentikan; giliran itu diganti, bukan ditambah;
   - **Percakapan baru** mengosongkan chat, sumber, dan konteks percakapan.
 - **Mode Sesi**: **Gemini** memakai model asli. **Demo** memakai model tiruan (`FakeLLM`), sedangkan alat MCP dan ChromaDB tetap asli. Tanpa `GEMINI_API_KEY` hanya mode Demo yang tersedia.
 
@@ -143,7 +143,7 @@ ReAct Agent (src/agent_core.py: Gemini / FakeLLM)
 ```bash
 uv run pytest tests/
 ```
-Saat ini terdapat **484 tes** yang mencakup validasi data, algoritma rute/penjadwalan, basis pengetahuan, server MCP, inti agen ReAct, runtime, pemformatan UI, dan antarmuka Gradio.
+Saat ini terdapat **492 tes** yang mencakup validasi data, algoritma rute/penjadwalan, basis pengetahuan, server MCP, inti agen ReAct, runtime, pemformatan UI, dan antarmuka Gradio.
 
 ---
 
