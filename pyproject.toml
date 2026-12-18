@@ -1,7 +1,7 @@
 [project]
 name = "smart-warehouse-agent"
-version = "0.4.0"
-description = "Smart Warehouse Management Agent - Milestone 4: Orkestrasi Agen Cerdas (LLM + RAG + MCP)"
+version = "0.5.0"
+description = "Smart Warehouse Management Agent - Milestone 5: Dashboard Web Gradio & Evaluasi"
 readme = "README.md"
 requires-python = ">=3.10,<3.14"
 authors = [
