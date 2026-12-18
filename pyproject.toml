@@ -33,6 +33,10 @@ report = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.uv]
+# Folder proyek di OneDrive menolak hardlink (os error 396), jadi paket disalin.
+link-mode = "copy"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src"]
 

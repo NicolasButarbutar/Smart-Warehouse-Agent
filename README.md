@@ -106,6 +106,12 @@ ReAct Agent (src/agent_core.py: Gemini / FakeLLM)
 - **Kuota habis / `429`**: tunggu hingga kuota API pulih atau jalankan dengan `--demo`.
 - **Startup lambat di laptop RAM kecil**: tunggu lencana `Siap` (1–3 menit) dan tutup aplikasi berat lain.
 - **Port sudah terpakai**: jalankan dengan `--port 7865` (atau port lain yang kosong).
+- **`failed to hardlink file ... incompatible hardlinks (os error 396)`** (folder proyek di OneDrive): sudah diatasi dengan `link-mode = "copy"` di `pyproject.toml`. Bila masih muncul, jalankan di PowerShell:
+  ```powershell
+  $env:UV_LINK_MODE = "copy"
+  uv sync
+  ```
+- **`Failed to uninstall ... missing RECORD`** setelah galat hardlink di atas: tidak berbahaya. Untuk membersihkannya, hapus folder `.venv` lalu jalankan `uv sync` lagi.
 
 ---
 
