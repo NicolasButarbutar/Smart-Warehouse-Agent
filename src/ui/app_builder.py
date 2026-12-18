@@ -36,16 +36,14 @@ document.addEventListener('click', function(e) {
   if (!num) return;
 
   const tabBtn =
-    document.querySelector('[data-tab-id="tab-sumber"]') ||
-    document.getElementById('swa-tab-sumber-button') ||
+    document.querySelector('#swa-btn-tab-sumber button, button#swa-btn-tab-sumber') ||
+    document.getElementById('swa-btn-tab-sumber') ||
     Array.from(document.querySelectorAll('button[role="tab"]')).find(
       (b) => (b.textContent || '').trim() === 'Sumber Dokumen'
     );
-  if (tabBtn && tabBtn.getAttribute('aria-selected') !== 'true') {
+  if (tabBtn) {
+    console.debug('swa: pindah tab');
     tabBtn.click();
-    if (tabBtn.getAttribute('aria-selected') !== 'true') {
-      tabBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    }
   }
 
   // Isi tab yang tidak aktif baru dipasang Gradio setelah tab dipilih, jadi kartu dicari berulang.
@@ -560,12 +558,27 @@ def build_blocks(runtime: Any) -> gr.Blocks:
                         b = gr.Button(label, size="sm")
                         b.click(lambda q=q_text: q, outputs=[msg_box], api_visibility="private")
 
-            with gr.Column(scale=7):
-                with gr.Tabs():
-                    with gr.Tab("Sumber Dokumen", id="tab-sumber", elem_id="swa-tab-sumber"):
-                        sumber_html = gr.HTML(format_kartu_sumber([]))
-                    with gr.Tab("Status Sistem", id="tab-status", elem_id="swa-tab-status"):
-                        status_html = gr.HTML(format_status_sistem(st_init))
+            with gr.Column(scale=7, min_width=340):
+                with gr.Row():
+                    btn_tab_sumber = gr.Button("Sumber Dokumen", elem_id="swa-btn-tab-sumber", variant="primary", size="sm")
+                    btn_tab_status = gr.Button("Status Sistem", elem_id="swa-btn-tab-status", variant="secondary", size="sm")
+                col_sumber = gr.Column(visible=True)
+                with col_sumber:
+                    sumber_html = gr.HTML(format_kartu_sumber([]))
+                col_status = gr.Column(visible=False)
+                with col_status:
+                    status_html = gr.HTML(format_status_sistem(st_init))
+
+                btn_tab_sumber.click(
+                    lambda: (gr.update(visible=True), gr.update(visible=False), gr.update(variant="primary"), gr.update(variant="secondary")),
+                    outputs=[col_sumber, col_status, btn_tab_sumber, btn_tab_status],
+                    api_visibility="private",
+                )
+                btn_tab_status.click(
+                    lambda: (gr.update(visible=False), gr.update(visible=True), gr.update(variant="secondary"), gr.update(variant="primary")),
+                    outputs=[col_sumber, col_status, btn_tab_sumber, btn_tab_status],
+                    api_visibility="private",
+                )
 
         timer = gr.Timer(2.0)
 
