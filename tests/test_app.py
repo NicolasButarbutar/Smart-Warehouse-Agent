@@ -530,3 +530,32 @@ def test_penomoran_sumber_per_giliran_mulai_dari_satu():
     assert 'id="sumber-1"' in html
     assert "[1]" in html
     assert "[4]" not in html
+
+
+@pytest.mark.parametrize("kode_detail,penyebab,judul", [
+    ("KONEKSI_BERMASALAH", "TIMEOUT", "Layanan terlalu lama merespons"),
+    ("KONEKSI_BERMASALAH", None, "Koneksi bermasalah"),
+    ("KUOTA_HABIS", None, "Kuota model habis"),
+    ("KUNCI_API_TIDAK_VALID", None, "Kunci API tidak valid"),
+    ("LAYANAN_SIBUK", None, "Layanan sedang sibuk"),
+    ("MODEL_TIDAK_TERSEDIA", None, "Model tidak tersedia"),
+    ("GALAT_LAIN", None, "Layanan model bermasalah"),
+])
+def test_judul_kartu_galat_model_bahasa_awam_lewat_chat_handler(kode_detail, penyebab, judul):
+    observasi = {"ok": False, "kode": "GALAT_LLM", "kode_detail": kode_detail, "pesan": "Pesan.", "saran": "Saran."}
+    if penyebab:
+        observasi["penyebab"] = penyebab
+
+    def ask_galat(question, **kw):
+        return agent_core.AgentResult(
+            question=question,
+            answer="Pesan.",
+            stopped_reason="GALAT_LLM",
+            trace=[agent_core.TraceStep(step=1, thought="", action="", action_input={}, observation=observasi)],
+        )
+
+    keluaran = list(chat_handler("Berapa stok SKU-M003?", [], [], [], "sesi-judul", _FakeRuntime(ask_fn=ask_galat)))
+    kartu = keluaran[-1][0][-1].content
+    assert f"</span>{judul}</div>" in kartu
+    assert "Terjadi kendala</div>" not in kartu
+    assert kode_detail in kartu and "Saran." in kartu

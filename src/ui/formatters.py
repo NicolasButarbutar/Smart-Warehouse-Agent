@@ -267,6 +267,10 @@ JUDUL_GALAT_AWAM = {
     "KUNCI_API_TIDAK_VALID": "Kunci API tidak valid",
     "LAYANAN_SIBUK": "Layanan sedang sibuk",
     "MODEL_TIDAK_TERSEDIA": "Model tidak tersedia",
+    "GALAT_LAIN": "Layanan model bermasalah",
+    "GALAT_LLM": "Layanan model bermasalah",
+    "MAX_STEPS": "Batas langkah penalaran tercapai",
+    "RESPONS_KOSONG": "Model tidak memberi jawaban",
     "GALAT_MCP": "Alat gudang tidak terhubung",
     "GALAT_RUNTIME": "Sistem belum siap",
 }
@@ -278,7 +282,9 @@ def format_pesan_galat(kode_detail: str, pesan: str = "", saran: str = "") -> st
     is_refusal = kode in {"PENOLAKAN", "DIBATALKAN"}
     ikon = "i" if is_refusal else "!"
     cls = "swa-msg-refusal" if is_refusal else "swa-msg-error"
-    judul = html.escape(JUDUL_GALAT_AWAM.get(kode, "Terjadi kendala"))
+    # Waktu habis dikirim sebagai "KONEKSI_BERMASALAH (TIMEOUT)": judulnya mengikuti penyebab, bukan kode.
+    kunci_judul = "TIMEOUT" if kode.endswith("(TIMEOUT)") else kode
+    judul = html.escape(JUDUL_GALAT_AWAM.get(kunci_judul, "Terjadi kendala"))
     kode_esc = html.escape(kode, quote=True)
     pesan_esc = html.escape(pesan or "Terjadi kendala saat memproses permintaan.")
     saran_html = f'<div class="swa-msg-saran"><strong>Saran:</strong> {html.escape(saran)}</div>' if saran else ""
