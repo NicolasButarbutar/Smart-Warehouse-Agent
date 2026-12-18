@@ -25,6 +25,13 @@ BATAS_ULANG_PANGGILAN_BOCOR = 2
 SUHU_ULANG = 0.3
 POLA_PANGGILAN_BOCOR = re.compile(r"\b(?:responsive_call|default_api)\b")
 
+# Seberapa lama model "berpikir" sebelum menjawab. Bawaan sengaja singkat supaya jawaban cepat datang;
+# ringkasan penalaran tetap diminta untuk jejak berpikir. Dapat diubah lewat GEMINI_THINKING_LEVEL atau
+# GEMINI_THINKING_BUDGET. Model gemini-2.x tidak mengenal tingkat, sehingga memakai anggaran token.
+TINGKAT_BERPIKIR_SAH = ("minimal", "low", "medium", "high")
+TINGKAT_BERPIKIR_BAWAAN = "low"
+ANGGARAN_BERPIKIR_BAWAAN = 512
+
 # Batas waktu per permintaan (HttpOptions.timeout google-genai, satuan milidetik). Nilai ini diteruskan ke
 # httpx sebagai batas per-fase (menunggu data berikutnya) DAN dikirim sebagai header X-Server-Timeout yang
 # meminta server menghentikan permintaan setelah sebanyak itu; jadi satu permintaan tidak dapat menggantung
@@ -172,6 +179,28 @@ class LLMClient(Protocol):
     ) -> LLMResponse: ...
 
 
+def konfigurasi_berpikir(model: str) -> types.ThinkingConfig:
+    """ThinkingConfig dari ENV atau bawaan cepat. Hanya satu dari tingkat/anggaran yang dikirim, karena
+    API menolak keduanya sekaligus; bila kedua ENV diisi, tingkat yang dipakai."""
+    tingkat = (os.getenv("GEMINI_THINKING_LEVEL") or "").strip().lower()
+    anggaran = (os.getenv("GEMINI_THINKING_BUDGET") or "").strip()
+    if tingkat:
+        if tingkat in TINGKAT_BERPIKIR_SAH:
+            return types.ThinkingConfig(include_thoughts=True, thinking_level=tingkat)
+        log.warning("GEMINI_THINKING_LEVEL=%r tidak dikenal; pilihan: %s", tingkat, ", ".join(TINGKAT_BERPIKIR_SAH))
+    if anggaran:
+        try:
+            jumlah = int(anggaran)
+        except ValueError:
+            jumlah = None
+        if jumlah is not None and jumlah >= -1:  # -1 = dinamis, 0 = tanpa berpikir
+            return types.ThinkingConfig(include_thoughts=True, thinking_budget=jumlah)
+        log.warning("GEMINI_THINKING_BUDGET=%r bukan bilangan bulat >= -1; diabaikan", anggaran)
+    if model.startswith("gemini-2"):
+        return types.ThinkingConfig(include_thoughts=True, thinking_budget=ANGGARAN_BERPIKIR_BAWAAN)
+    return types.ThinkingConfig(include_thoughts=True, thinking_level=TINGKAT_BERPIKIR_BAWAAN)
+
+
 class GeminiClient:
     """Klien Gemini dengan automatic function calling dimatikan."""
 
@@ -185,6 +214,7 @@ class GeminiClient:
             )
         self.model = model or os.getenv("GEMINI_MODEL") or DEFAULT_MODEL
         self.batas_waktu_detik = batas_waktu_detik
+        self.berpikir = konfigurasi_berpikir(self.model)
         self._client = genai.Client(
             api_key=key, http_options=types.HttpOptions(timeout=round(batas_waktu_detik * 1000)))
         self._tidur: Callable[[float], None] = time.sleep  # diganti pada pengujian
@@ -210,8 +240,8 @@ class GeminiClient:
                 tools=tools or None,
                 temperature=temperature if percobaan == 0 else max(temperature, SUHU_ULANG),
                 automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-                # Tanpa ini Gemini tidak mengirim ringkasan penalaran untuk transkrip.
-                thinking_config=types.ThinkingConfig(include_thoughts=True),
+                # include_thoughts: tanpa ini Gemini tidak mengirim ringkasan penalaran untuk transkrip.
+                thinking_config=self.berpikir,
             )
             jejak = {"delta": 0}  # banyaknya delta yang sudah dialirkan pada panggilan ini
             if on_delta is None:

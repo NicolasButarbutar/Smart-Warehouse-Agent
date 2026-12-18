@@ -104,6 +104,11 @@ ReAct Agent (src/agent_core.py: Gemini / FakeLLM)
 
 - **`Basis Pengetahuan: Galat (0 dok)`**: jalankan `uv run python src/kb_pipeline.py ingest` terlebih dahulu.
 - **Kuota habis / `429`**: tunggu hingga kuota API pulih atau jalankan dengan `--demo`.
+- **Jawaban Gemini lambat atau berakhir "Layanan terlalu lama merespons"**: lama model berpikir sangat memengaruhi waktu tunggu. Bawaan aplikasi adalah berpikir singkat (`low`). Lewat `.env` atau environment dapat diatur:
+  - `GEMINI_THINKING_LEVEL` = `minimal` / `low` / `medium` / `high` (makin tinggi makin lambat);
+  - `GEMINI_THINKING_BUDGET` = jumlah token berpikir, dipakai bila `GEMINI_THINKING_LEVEL` kosong.
+
+  Jalankan ulang aplikasi setelah mengubahnya. Bila tetap lambat, periksa koneksi internet atau jalankan dengan `--demo`.
 - **Startup lambat di laptop RAM kecil**: tunggu lencana `Siap` (1–3 menit) dan tutup aplikasi berat lain.
 - **Port sudah terpakai**: jalankan dengan `--port 7865` (atau port lain yang kosong).
 - **`failed to hardlink file ... incompatible hardlinks (os error 396)`** (folder proyek di OneDrive): sudah diatasi dengan `link-mode = "copy"` di `pyproject.toml`. Bila masih muncul, jalankan di PowerShell:

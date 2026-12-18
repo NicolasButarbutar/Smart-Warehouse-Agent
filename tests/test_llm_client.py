@@ -474,3 +474,52 @@ def test_kasus_terburuk_satu_panggilan_timeout_sekitar_dua_menit_di_bawah_batas_
 
     terburuk = llm_client.BATAS_WAKTU_PERMINTAAN_DETIK * (1 + llm_client.BATAS_ULANG_TIMEOUT) + llm_client.JEDA_ULANG_JARINGAN[0]
     assert 120 <= terburuk < 125 and terburuk < agent_runtime.BATAS_GILIRAN_DETIK
+
+
+# --- tingkat berpikir ------------------------------------------------------
+
+
+def _bersihkan_env_berpikir(monkeypatch):
+    monkeypatch.setattr(llm_client, "load_dotenv", lambda *a, **k: None)
+    for nama in ("GEMINI_THINKING_LEVEL", "GEMINI_THINKING_BUDGET", "GEMINI_MODEL"):
+        monkeypatch.delenv(nama, raising=False)
+
+
+def test_bawaan_berpikir_singkat_dan_ringkasan_tetap_diminta(monkeypatch):
+    _bersihkan_env_berpikir(monkeypatch)
+    klien = GeminiClient(api_key="kunci-uji")
+    terkirim = []
+
+    def panggil(**kw):
+        terkirim.append(kw["config"].thinking_config)
+        return _balasan("ok")
+
+    klien._client.models.generate_content = panggil
+    klien.generate([], [], "sistem")
+    assert terkirim[0].thinking_level == types.ThinkingLevel.LOW
+    assert terkirim[0].thinking_budget is None and terkirim[0].include_thoughts is True
+
+
+@pytest.mark.parametrize("env,tingkat,anggaran", [
+    ({"GEMINI_THINKING_LEVEL": "Medium"}, "MEDIUM", None),
+    ({"GEMINI_THINKING_LEVEL": "minimal"}, "MINIMAL", None),
+    ({"GEMINI_THINKING_BUDGET": "256"}, None, 256),
+    ({"GEMINI_THINKING_BUDGET": "0"}, None, 0),
+    ({"GEMINI_THINKING_LEVEL": "high", "GEMINI_THINKING_BUDGET": "256"}, "HIGH", None),
+    ({"GEMINI_THINKING_LEVEL": "cepat"}, "LOW", None),
+    ({"GEMINI_THINKING_BUDGET": "banyak"}, "LOW", None),
+    ({"GEMINI_THINKING_BUDGET": "-5"}, "LOW", None),
+])
+def test_berpikir_diatur_lewat_env_tanpa_mengirim_keduanya(monkeypatch, env, tingkat, anggaran):
+    _bersihkan_env_berpikir(monkeypatch)
+    for nama, nilai in env.items():
+        monkeypatch.setenv(nama, nilai)
+    cfg = llm_client.konfigurasi_berpikir("gemini-3.5-flash")
+    assert (cfg.thinking_level.value if cfg.thinking_level else None) == tingkat
+    assert cfg.thinking_budget == anggaran and cfg.include_thoughts is True
+
+
+def test_model_gemini_2_memakai_anggaran_bukan_tingkat(monkeypatch):
+    _bersihkan_env_berpikir(monkeypatch)
+    cfg = GeminiClient(api_key="kunci-uji", model="gemini-2.5-flash").berpikir
+    assert cfg.thinking_budget == 512 and cfg.thinking_level is None
