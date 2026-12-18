@@ -420,9 +420,13 @@ def test_mode_demo_aktif_bila_kunci_api_tidak_ada(buat, tanpa_dotenv):
 def test_mode_gemini_bila_kunci_ada_dan_swa_mode_demo_memaksa_demo(buat, tanpa_dotenv, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "kunci-uji")
     monkeypatch.setenv("GEMINI_MODEL", "model-uji")
+    monkeypatch.delenv("GEMINI_STREAM", raising=False)
     rt = buat(mode=None)
     rt.start()
-    assert rt.status()["llm"] == {"mode": "gemini", "model": "model-uji", "kunci_tersedia": True}
+    assert rt.status()["llm"] == {"mode": "gemini", "model": "model-uji", "kunci_tersedia": True,
+                                  "cadangan": 0, "stream": "auto"}
+    rt._llm_default.jumlah_cadangan = 3
+    assert rt.status()["llm"]["cadangan"] == 3
     monkeypatch.setenv("SWA_MODE", "demo")
     assert buat(mode=None).status()["llm"]["mode"] == "demo"
     assert buat(mode="demo").status()["llm"]["kunci_tersedia"] is True

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import logging
 import os
+import queue
 import re
 import socket
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple, Union
@@ -43,6 +45,15 @@ POLA_PANGGILAN_BOCOR = re.compile(r"\b(?:responsive_call|default_api)\b")
 TINGKAT_BERPIKIR_SAH = ("minimal", "low", "medium", "high")
 TINGKAT_BERPIKIR_BAWAAN = "low"
 ANGGARAN_BERPIKIR_BAWAAN = 512
+
+# Jalur jawaban. "auto": stream, dan bila chunk pertama tidak datang dalam BATAS_CHUNK_PERTAMA_DETIK,
+# permintaan yang sama diulang tanpa stream; "on": stream saja; "off": tanpa stream. Teks dari jalur
+# tanpa stream tetap dialirkan per kata. Batas chunk pertama hanya berlaku sebelum stream mulai
+# mengalir, jadi sengaja tidak memakai HttpOptions.timeout (yang membatasi seluruh stream).
+MODE_STREAM_SAH = ("auto", "on", "off")
+BATAS_CHUNK_PERTAMA_DETIK = 20.0
+JEDA_KATA_DETIK = 0.015   # jeda antarkata saat teks utuh dialirkan bertahap
+SELANG_CEK_DETIK = 0.05   # seberapa sering pembatalan diperiksa saat menunggu server
 
 # Batas waktu per permintaan (HttpOptions.timeout google-genai, satuan milidetik). Nilai ini diteruskan ke
 # httpx sebagai batas per-fase (menunggu data berikutnya) DAN dikirim sebagai header X-Server-Timeout yang
@@ -152,6 +163,10 @@ class GenerasiDibatalkan(Exception):
     """Dilempar klien LLM saat pemanggil meminta berhenti di tengah pembangkitan."""
 
 
+class StreamLambat(Exception):
+    """Chunk pertama stream tidak datang tepat waktu; permintaan dialihkan ke jalur tanpa stream."""
+
+
 def _label_galat(exc: BaseException) -> str:
     """Label singkat hasil permintaan untuk log (tanpa isi pesan galat)."""
     if isinstance(exc, GenerasiDibatalkan):
@@ -177,6 +192,7 @@ class LLMResponse:
     tool_calls: List[ToolCall] = field(default_factory=list)
     raw_content: Optional[types.Content] = None
     thought: Optional[str] = None  # ringkasan penalaran model, bukan bagian jawaban
+    jalur: Optional[str] = None    # "stream" atau "cadangan"; None bila memang tidak memakai stream
 
 
 class LLMClient(Protocol):
@@ -221,6 +237,32 @@ def konfigurasi_berpikir(model: str) -> types.ThinkingConfig:
     return types.ThinkingConfig(include_thoughts=True, thinking_level=TINGKAT_BERPIKIR_BAWAAN)
 
 
+def baca_mode_stream() -> str:
+    """Nilai GEMINI_STREAM: auto (bawaan), on, atau off."""
+    mode = (os.getenv("GEMINI_STREAM") or "").strip().lower()
+    if not mode:
+        return "auto"
+    if mode not in MODE_STREAM_SAH:
+        log.warning("GEMINI_STREAM=%r tidak dikenal; pilihan: %s. Memakai auto.", mode, ", ".join(MODE_STREAM_SAH))
+        return "auto"
+    return mode
+
+
+def baca_batas_chunk_pertama() -> float:
+    """Nilai GEMINI_BATAS_CHUNK_PERTAMA_DETIK (detik, lebih dari nol)."""
+    teks = (os.getenv("GEMINI_BATAS_CHUNK_PERTAMA_DETIK") or "").strip()
+    if not teks:
+        return BATAS_CHUNK_PERTAMA_DETIK
+    try:
+        nilai = float(teks)
+    except ValueError:
+        nilai = 0.0
+    if not 0 < nilai < float("inf"):
+        log.warning("GEMINI_BATAS_CHUNK_PERTAMA_DETIK=%r bukan bilangan positif; memakai %s", teks, BATAS_CHUNK_PERTAMA_DETIK)
+        return BATAS_CHUNK_PERTAMA_DETIK
+    return nilai
+
+
 class GeminiClient:
     """Klien Gemini dengan automatic function calling dimatikan."""
 
@@ -235,6 +277,10 @@ class GeminiClient:
         self.model = model or os.getenv("GEMINI_MODEL") or DEFAULT_MODEL
         self.batas_waktu_detik = batas_waktu_detik
         self.berpikir = konfigurasi_berpikir(self.model)
+        self.mode_stream = baca_mode_stream()
+        self.batas_chunk_pertama = baca_batas_chunk_pertama()
+        self.jumlah_cadangan = 0  # berapa kali stream lambat dialihkan ke jalur tanpa stream
+        self._tidur_kata: Callable[[float], None] = time.sleep  # diganti pada pengujian
         self._client = genai.Client(
             api_key=key, http_options=types.HttpOptions(timeout=round(batas_waktu_detik * 1000)))
         self._tidur: Callable[[float], None] = time.sleep  # diganti pada pengujian
@@ -264,9 +310,33 @@ class GeminiClient:
                 thinking_config=self.berpikir,
             )
             jejak = {"delta": 0}  # banyaknya delta yang sudah dialirkan pada panggilan ini
-            if on_delta is None:
+            jalur = None
+            if on_delta is not None and self.mode_stream != "off":
+                def hitung_delta(teks: str) -> None:
+                    jejak["delta"] += 1
+                    on_delta(teks)
+
+                batas = self.batas_chunk_pertama if self.mode_stream == "auto" else None
+                try:
+                    parts, alasan_selesai = self._dengan_ulang(
+                        lambda: self._baca_stream(contents, config, hitung_delta, should_stop, batas),
+                        should_stop, on_reset, jejak)
+                    jalur = "stream"
+                    raw_content = types.Content(role="model", parts=parts) if parts else None
+                    calls = [
+                        ToolCall(
+                            name=p.function_call.name,
+                            args=dict(p.function_call.args) if p.function_call.args else {},
+                            id=getattr(p.function_call, "id", None),
+                        )
+                        for p in parts if p.function_call
+                    ]
+                except StreamLambat:
+                    jalur = "cadangan"
+                    self.jumlah_cadangan += 1
+            if jalur != "stream":
                 response = self._dengan_ulang(
-                    lambda: self._panggil_biasa(contents, config), should_stop, on_reset, jejak)
+                    lambda: self._panggil_biasa(contents, config, should_stop), should_stop, on_reset, jejak)
                 raw_content = response.candidates[0].content if response.candidates else None
                 calls = [
                     ToolCall(
@@ -278,29 +348,24 @@ class GeminiClient:
                 ]
                 parts = raw_content.parts if raw_content and raw_content.parts else []
                 alasan_selesai = response.candidates[0].finish_reason if response.candidates else None
-            else:
-                def hitung_delta(teks: str) -> None:
-                    jejak["delta"] += 1
-                    on_delta(teks)
-
-                parts, alasan_selesai = self._dengan_ulang(
-                    lambda: self._baca_stream(contents, config, hitung_delta, should_stop),
-                    should_stop, on_reset, jejak)
-                raw_content = types.Content(role="model", parts=parts) if parts else None
-                calls = [
-                    ToolCall(
-                        name=p.function_call.name,
-                        args=dict(p.function_call.args) if p.function_call.args else {},
-                        id=getattr(p.function_call, "id", None),
-                    )
-                    for p in parts if p.function_call
-                ]
             text = "".join(p.text for p in parts if p.text and not p.thought).strip()
             if not (tools and not calls and self._panggilan_bocor(alasan_selesai, text)):
                 break
+        if on_delta is not None and jalur != "stream":
+            self._alirkan_per_kata(text, on_delta, should_stop)
         thought = "\n".join(p.text.strip() for p in parts if p.text and p.thought)
         return LLMResponse(text=text or None, tool_calls=calls, raw_content=raw_content,
-                           thought=thought or None)
+                           thought=thought or None, jalur=jalur)
+
+    def _alirkan_per_kata(
+        self, teks: str, on_delta: Callable[[str], None], should_stop: Optional[Callable[[], bool]]
+    ) -> None:
+        """Mengalirkan teks yang sudah utuh kata demi kata supaya tampilan tetap bertahap."""
+        for potongan in re.findall(r"\s*\S+\s*", teks):
+            if should_stop is not None and should_stop():
+                raise GenerasiDibatalkan()
+            on_delta(potongan)
+            self._tidur_kata(JEDA_KATA_DETIK)
 
     def _dengan_ulang(
         self,
@@ -341,16 +406,47 @@ class GeminiClient:
                  "-" if chunk_pertama_ms is None else f"{chunk_pertama_ms}ms",
                  round((time.perf_counter() - mulai) * 1000), hasil)
 
-    def _panggil_biasa(self, contents: List[types.Content], config: types.GenerateContentConfig) -> Any:
-        """generate_content (tanpa stream) dengan pencatatan durasi."""
+    def _panggil_biasa(
+        self,
+        contents: List[types.Content],
+        config: types.GenerateContentConfig,
+        should_stop: Optional[Callable[[], bool]] = None,
+    ) -> Any:
+        """generate_content (tanpa stream) dengan pencatatan durasi. Bila should_stop diberikan,
+        permintaan dijalankan di thread pekerja agar Stop tetap ditanggapi selama menunggu."""
         mulai = time.perf_counter()
+        hasil = "berhasil"
+        isi = list(contents)
+
+        def panggil() -> Any:
+            return self._client.models.generate_content(model=self.model, contents=isi, config=config)
+
         try:
-            balasan = self._client.models.generate_content(model=self.model, contents=contents, config=config)
+            if should_stop is None:
+                return panggil()
+            kotak: Dict[str, Any] = {}
+            selesai = threading.Event()
+
+            def pekerja() -> None:
+                try:
+                    kotak["balasan"] = panggil()
+                except BaseException as exc:  # noqa: BLE001 - diteruskan ke thread pemanggil
+                    kotak["galat"] = exc
+                finally:
+                    selesai.set()
+
+            threading.Thread(target=pekerja, daemon=True, name="llm-biasa").start()
+            while not selesai.wait(SELANG_CEK_DETIK):
+                if should_stop():
+                    raise GenerasiDibatalkan()
+            if "galat" in kotak:
+                raise kotak["galat"]
+            return kotak["balasan"]
         except Exception as exc:
-            self._catat_permintaan("biasa", mulai, None, _label_galat(exc))
+            hasil = _label_galat(exc)
             raise
-        self._catat_permintaan("biasa", mulai, None, "berhasil")
-        return balasan
+        finally:
+            self._catat_permintaan("biasa", mulai, None, hasil)
 
     def _baca_stream(
         self,
@@ -358,21 +454,54 @@ class GeminiClient:
         config: types.GenerateContentConfig,
         on_delta: Callable[[str], None],
         should_stop: Optional[Callable[[], bool]],
+        batas_chunk_pertama: Optional[float] = None,
     ) -> Tuple[List[Any], Any]:
-        """Membaca generate_content_stream; teks jawaban diteruskan ke on_delta saat tiba."""
+        """Membaca generate_content_stream; teks jawaban diteruskan ke on_delta saat tiba.
+
+        Stream dibaca di thread pekerja supaya penantian chunk pertama bisa diakhiri (StreamLambat
+        atau Stop). Sesudah chunk pertama tiba tidak ada batas tambahan. Stream yang ditinggalkan
+        ditutup oleh pekerjanya sendiri begitu server mengirim sesuatu atau batas permintaan habis.
+        """
+        antrean: "queue.Queue[Tuple[str, Any]]" = queue.Queue()
+        buang = threading.Event()
+        isi = list(contents)
+
+        def pekerja() -> None:
+            aliran = None
+            try:
+                aliran = self._client.models.generate_content_stream(model=self.model, contents=isi, config=config)
+                for potongan in aliran:
+                    if buang.is_set():
+                        break
+                    antrean.put(("potongan", potongan))
+                antrean.put(("selesai", None))
+            except BaseException as exc:  # noqa: BLE001 - diteruskan ke thread pemanggil
+                antrean.put(("galat", exc))
+            finally:
+                getattr(aliran, "close", lambda: None)()
+
         parts: List[Any] = []
         alasan_selesai = None
         mulai, chunk_pertama_ms, hasil = time.perf_counter(), None, "berhasil"
-        aliran = None
+        utas = threading.Thread(target=pekerja, daemon=True, name="llm-stream")
+        utas.start()
         try:
-            aliran = self._client.models.generate_content_stream(
-                model=self.model, contents=contents, config=config
-            )
-            for potongan in aliran:
-                if chunk_pertama_ms is None:
-                    chunk_pertama_ms = round((time.perf_counter() - mulai) * 1000)
+            while True:
                 if should_stop is not None and should_stop():
                     raise GenerasiDibatalkan()
+                if (chunk_pertama_ms is None and batas_chunk_pertama is not None
+                        and time.perf_counter() - mulai >= batas_chunk_pertama):
+                    raise StreamLambat()
+                try:
+                    jenis, potongan = antrean.get(timeout=SELANG_CEK_DETIK)
+                except queue.Empty:
+                    continue
+                if jenis == "selesai":
+                    return parts, alasan_selesai
+                if jenis == "galat":
+                    raise potongan
+                if chunk_pertama_ms is None:
+                    chunk_pertama_ms = round((time.perf_counter() - mulai) * 1000)
                 kandidat = potongan.candidates[0] if potongan.candidates else None
                 if kandidat is None:
                     continue
@@ -382,13 +511,16 @@ class GeminiClient:
                     if bagian.text and not bagian.thought:
                         on_delta(bagian.text)
                     _tambah_bagian(parts, bagian)
+        except StreamLambat:
+            hasil = "lambat_dialihkan"
+            raise
         except Exception as exc:
             hasil = _label_galat(exc)
             raise
         finally:
-            getattr(aliran, "close", lambda: None)()
+            buang.set()
+            utas.join(timeout=0.2)  # memberi kesempatan menutup stream; pekerja yang masih menunggu ditinggalkan
             self._catat_permintaan("stream", mulai, chunk_pertama_ms, hasil)
-        return parts, alasan_selesai
 
     @staticmethod
     def _panggilan_bocor(alasan_selesai: Any, text: str) -> bool:

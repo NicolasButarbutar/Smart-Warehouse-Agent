@@ -323,6 +323,14 @@ class AgentRuntime:
                      or os.getenv("GEMINI_MODEL") or DEFAULT_MODEL)
         return {"mode": self._mode, "model": model, "kunci_tersedia": self._kunci_tersedia}
 
+    def _info_llm_terkini(self) -> Dict[str, Any]:
+        """Info model ditambah mode stream dan jumlah jalur cadangan bila kliennya mencatatnya."""
+        info = dict(self._llm_info)
+        cadangan = getattr(self._llm_default, "jumlah_cadangan", None)
+        if self._mode == "gemini" and isinstance(cadangan, int):
+            info.update(cadangan=cadangan, stream=getattr(self._llm_default, "mode_stream", "auto"))
+        return info
+
     def status(self) -> Dict[str, Any]:
         """Status siap tampil (salinan); tidak pernah melempar exception."""
         try:
@@ -332,7 +340,7 @@ class AgentRuntime:
                                 "siap": self._siap.is_set(), "sedang_menjawab": self._kunci_ask.locked()},
                     "mcp": self._mcp,
                     "kb": self._kb,
-                    "llm": self._llm_info,
+                    "llm": self._info_llm_terkini(),
                     "alat": self._alat,
                     "startup_ms": self._startup,
                 })

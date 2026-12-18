@@ -628,3 +628,14 @@ def test_putus_jaringan_biasa_tidak_berpesan_timeout():
     res, _ = _jalankan(putus)
     assert res.answer == agent_core.PESAN_LLM["KONEKSI_BERMASALAH"][0]
     assert "penyebab" not in res.trace[-1].observation
+
+
+def test_jalur_cadangan_diteruskan_sebagai_event():
+    """Respons yang memakai jalur cadangan memancarkan llm_cadangan; jalur biasa tidak."""
+    peristiwa, biasa = [], []
+    _jalankan([LLMResponse(text="Stok 42.", jalur="cadangan")], on_event=peristiwa.append)
+    cadangan = [e for e in peristiwa if e["type"] == "llm_cadangan"]
+    assert cadangan == [{"type": "llm_cadangan", "step": 1, "text": agent_core.CATATAN_JALUR_CADANGAN}]
+    _jalankan([LLMResponse(text="Stok 42.", jalur="stream")], on_event=biasa.append)
+    assert biasa
+    assert not [e for e in biasa if e["type"] == "llm_cadangan"]

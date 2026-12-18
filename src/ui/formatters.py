@@ -74,9 +74,10 @@ def format_jejak(
     langkah: List[Dict[str, Any]],
     status_keseluruhan: str = "pending",
     durasi_detik: Optional[float] = None,
+    catatan: Optional[List[str]] = None,
 ) -> str:
     """Memformat daftar langkah penalaran menjadi Markdown/HTML ringkas untuk accordion."""
-    if not langkah:
+    if not langkah and not catatan:
         return "_Menunggu langkah penalaran…_" if status_keseluruhan == "pending" else "_Tidak ada langkah alat._"
 
     baris: List[str] = []
@@ -99,6 +100,10 @@ def format_jejak(
             baris.append(f"- *Alat*: `{item['action']}({args_str})`")
         if item.get("summary"):
             baris.append(f"- *Hasil*: {html.escape(str(item['summary']), quote=False)}")
+        baris.append("")
+
+    for teks in catatan or []:
+        baris.append(f"_{html.escape(teks, quote=False)}_")
         baris.append("")
 
     if durasi_detik is not None and status_keseluruhan == "done":
@@ -224,6 +229,11 @@ def format_status_sistem(status: Dict[str, Any]) -> str:
 
     kunci_ada = "Ya" if llm.get("kunci_tersedia") else "Tidak"
 
+    cadangan_teks = ""
+    if "cadangan" in llm:
+        cadangan_teks = (f'<br>Streaming: {html.escape(str(llm.get("stream", "auto")))}, '
+                         f'jalur cadangan dipakai {int(llm.get("cadangan") or 0)} kali')
+
     rows = ""
     for nama, stat in sorted(alat.items()):
         terakhir = stat.get("durasi_terakhir_ms") if "durasi_terakhir_ms" in stat else stat.get("terakhir_ms", "-")
@@ -246,7 +256,7 @@ def format_status_sistem(status: Dict[str, Any]) -> str:
         f'({kb_dok if kb_dok is not None else "-"} dok / {kb_chunk if kb_chunk is not None else "-"} chunk, '
         f'model: <code>{html.escape(str(kb_model))}</code>)</div>'
         f'  <div class="swa-status-block"><strong>LLM</strong>: {html.escape(str(llm.get("mode", "-")))} '
-        f'(<code>{html.escape(str(llm.get("model", "-")))}</code>, kunci tersedia: {kunci_ada})</div>'
+        f'(<code>{html.escape(str(llm.get("model", "-")))}</code>, kunci tersedia: {kunci_ada}){cadangan_teks}</div>'
         '  <div class="swa-table-wrap">'
         '  <table class="swa-tool-table">'
         '    <thead><tr><th>Alat</th><th>Dipanggil</th><th>Gagal</th><th>Terakhir</th><th>Rata-rata</th></tr></thead>'

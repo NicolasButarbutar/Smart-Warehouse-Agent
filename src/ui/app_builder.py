@@ -225,13 +225,15 @@ def _format_hasil_akhir(res: agent_core.AgentResult, sumber: List[Dict[str, Any]
     return konversi_sitasi(res.answer, sumber)
 
 
-def _bangun_pesan_jejak(langkah: List[Dict[str, Any]], status: str, durasi: Optional[float] = None) -> gr.ChatMessage:
+def _bangun_pesan_jejak(
+    langkah: List[Dict[str, Any]], status: str, durasi: Optional[float] = None, catatan: Optional[List[str]] = None
+) -> gr.ChatMessage:
     meta: Dict[str, Any] = {"title": "Jejak Berpikir", "status": status}
     if durasi is not None:
         meta["duration"] = round(float(durasi), 2)
     return gr.ChatMessage(
         role="assistant",
-        content=format_jejak(langkah, status_keseluruhan=status, durasi_detik=durasi),
+        content=format_jejak(langkah, status_keseluruhan=status, durasi_detik=durasi, catatan=catatan),
         metadata=meta,
     )
 
@@ -329,6 +331,7 @@ def chat_handler(
     base_chat = list(chat_history or []) + [gr.ChatMessage(role="user", content=bersih)]
     langkah: List[Dict[str, Any]] = []
     thought_per_step: Dict[int, str] = {}
+    catatan: List[str] = []
     draf = ""
     t_mulai = time.perf_counter()
 
@@ -352,6 +355,8 @@ def chat_handler(
         etype = ev.get("type")
         if etype == "_eof":
             break
+        elif etype == "llm_cadangan":
+            catatan.append(f"Langkah {ev.get('step', '?')}: {ev.get('text', '')}")
         elif etype == "thought":
             step_idx = int(ev.get("step") or 0)
             thought_per_step[step_idx] = str(ev.get("text") or "")
@@ -433,7 +438,7 @@ def chat_handler(
             elif "answer" in ev:
                 draf = str(ev.get("answer") or "")
 
-        msgs = base_chat + [_bangun_pesan_jejak(langkah, "pending")]
+        msgs = base_chat + [_bangun_pesan_jejak(langkah, "pending", catatan=catatan)]
         if etype == "answer_checking":
             msgs.append(gr.ChatMessage(role="assistant", content=f"_memeriksa sitasi…_\n\n{draf}"))
         elif draf:
@@ -456,7 +461,7 @@ def chat_handler(
     if res is None:
         err_html = format_pesan_galat("GALAT_RUNTIME", result_box.get("err", "Kesalahan tidak diketahui."))
         yield (
-            base_chat + [_bangun_pesan_jejak(langkah, "done", durasi), gr.ChatMessage(role="assistant", content=err_html)],
+            base_chat + [_bangun_pesan_jejak(langkah, "done", durasi, catatan), gr.ChatMessage(role="assistant", content=err_html)],
             format_kartu_sumber([]),
             history_state,
             prior_chunks_state,
@@ -502,7 +507,7 @@ def chat_handler(
         pass
 
     yield (
-        base_chat + [_bangun_pesan_jejak(langkah, "done", durasi), gr.ChatMessage(role="assistant", content=final_tampil)],
+        base_chat + [_bangun_pesan_jejak(langkah, "done", durasi, catatan), gr.ChatMessage(role="assistant", content=final_tampil)],
         format_kartu_sumber(sumber, pesan_kosong="Giliran ini tidak memakai dokumen."),
         new_history,
         new_prior,

@@ -84,6 +84,8 @@ PESAN_LLM = {
     ),
 }
 
+CATATAN_JALUR_CADANGAN = "Jawaban lewat jalur cadangan karena streaming lambat."
+
 # Waktu habis tetap berkode detail KONEKSI_BERMASALAH, tetapi pesannya khusus (penyebab = "TIMEOUT").
 PESAN_LLM_TIMEOUT = (
     "Maaf, layanan model bahasa terlalu lama merespons sehingga pertanyaan belum bisa dijawab.",
@@ -632,6 +634,8 @@ async def run_agent_async(
                     break
                 if resp.raw_content is not None:
                     contents.append(resp.raw_content)
+                if getattr(resp, "jalur", None) == "cadangan":
+                    pancarkan("llm_cadangan", step=step_num, text=CATATAN_JALUR_CADANGAN)
 
                 if not resp.tool_calls:
                     final_answer = (resp.text or "").strip()

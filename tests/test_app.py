@@ -559,3 +559,21 @@ def test_judul_kartu_galat_model_bahasa_awam_lewat_chat_handler(kode_detail, pen
     assert f"</span>{judul}</div>" in kartu
     assert "Terjadi kendala</div>" not in kartu
     assert kode_detail in kartu and "Saran." in kartu
+
+
+
+def test_catatan_jalur_cadangan_muncul_di_jejak_dan_status():
+    from ui.formatters import format_status_sistem
+
+    def ask_cadangan(question, *, on_event=None, **kw):
+        on_event({"type": "llm_cadangan", "step": 1, "text": agent_core.CATATAN_JALUR_CADANGAN})
+        on_event({"type": "answer_delta", "text": "Stok aman."})
+        return agent_core.AgentResult(question=question, answer="Stok aman.", stopped_reason="final_answer")
+
+    keluaran = list(chat_handler("Cek stok", [], [], [], "sesi-cadangan", _FakeRuntime(ask_fn=ask_cadangan)))
+    jejak = [m for m in keluaran[-1][0] if getattr(m, "metadata", None) and m.metadata.get("title")]
+    assert "Langkah 1: " + agent_core.CATATAN_JALUR_CADANGAN in jejak[-1].content
+
+    status = format_status_sistem({"llm": {"mode": "gemini", "cadangan": 2, "stream": "auto"}})
+    assert "jalur cadangan dipakai 2 kali" in status
+    assert "jalur cadangan" not in format_status_sistem({"llm": {"mode": "demo"}})
