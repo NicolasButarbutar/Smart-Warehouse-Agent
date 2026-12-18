@@ -16,6 +16,18 @@ from google.genai import types
 
 log = logging.getLogger("gudang.llm")
 
+
+def pasang_log_terminal() -> None:
+    """Menampilkan baris INFO klien model di terminal dengan awalan "swa:". Aman dipanggil berulang."""
+    if any(getattr(h, "_swa", False) for h in log.handlers):
+        return
+    penangan = logging.StreamHandler()
+    penangan._swa = True
+    penangan.setFormatter(logging.Formatter("swa: %(message)s"))
+    log.addHandler(penangan)
+    log.setLevel(logging.INFO)
+    log.propagate = False  # hindari baris ganda bila pustaka lain memasang penangan di root
+
 # gemini-2.5-flash dibalas 404 untuk kunci API baru, sehingga dipakai penerusnya.
 DEFAULT_MODEL = "gemini-3.5-flash"
 
@@ -140,6 +152,14 @@ class GenerasiDibatalkan(Exception):
     """Dilempar klien LLM saat pemanggil meminta berhenti di tengah pembangkitan."""
 
 
+def _label_galat(exc: BaseException) -> str:
+    """Label singkat hasil permintaan untuk log (tanpa isi pesan galat)."""
+    if isinstance(exc, GenerasiDibatalkan):
+        return "dibatalkan"
+    kode = getattr(exc, "code", None)
+    return f"galat:{type(exc).__name__}" + (f":{kode}" if isinstance(kode, int) else "")
+
+
 @dataclass
 class ToolCall:
     """Representasi seragam panggilan fungsi dari LLM."""
@@ -246,9 +266,7 @@ class GeminiClient:
             jejak = {"delta": 0}  # banyaknya delta yang sudah dialirkan pada panggilan ini
             if on_delta is None:
                 response = self._dengan_ulang(
-                    lambda: self._client.models.generate_content(
-                        model=self.model, contents=contents, config=config),
-                    should_stop, on_reset, jejak)
+                    lambda: self._panggil_biasa(contents, config), should_stop, on_reset, jejak)
                 raw_content = response.candidates[0].content if response.candidates else None
                 calls = [
                     ToolCall(
@@ -317,6 +335,23 @@ class GeminiClient:
                 if should_stop is not None and should_stop():
                     raise GenerasiDibatalkan()
 
+    def _catat_permintaan(self, cara: str, mulai: float, chunk_pertama_ms: Optional[int], hasil: str) -> None:
+        """Satu baris log untuk setiap permintaan ke API, termasuk percobaan ulang."""
+        log.info("llm model=%s cara=%s chunk_pertama=%s total=%dms hasil=%s", self.model, cara,
+                 "-" if chunk_pertama_ms is None else f"{chunk_pertama_ms}ms",
+                 round((time.perf_counter() - mulai) * 1000), hasil)
+
+    def _panggil_biasa(self, contents: List[types.Content], config: types.GenerateContentConfig) -> Any:
+        """generate_content (tanpa stream) dengan pencatatan durasi."""
+        mulai = time.perf_counter()
+        try:
+            balasan = self._client.models.generate_content(model=self.model, contents=contents, config=config)
+        except Exception as exc:
+            self._catat_permintaan("biasa", mulai, None, _label_galat(exc))
+            raise
+        self._catat_permintaan("biasa", mulai, None, "berhasil")
+        return balasan
+
     def _baca_stream(
         self,
         contents: List[types.Content],
@@ -327,11 +362,15 @@ class GeminiClient:
         """Membaca generate_content_stream; teks jawaban diteruskan ke on_delta saat tiba."""
         parts: List[Any] = []
         alasan_selesai = None
-        aliran = self._client.models.generate_content_stream(
-            model=self.model, contents=contents, config=config
-        )
+        mulai, chunk_pertama_ms, hasil = time.perf_counter(), None, "berhasil"
+        aliran = None
         try:
+            aliran = self._client.models.generate_content_stream(
+                model=self.model, contents=contents, config=config
+            )
             for potongan in aliran:
+                if chunk_pertama_ms is None:
+                    chunk_pertama_ms = round((time.perf_counter() - mulai) * 1000)
                 if should_stop is not None and should_stop():
                     raise GenerasiDibatalkan()
                 kandidat = potongan.candidates[0] if potongan.candidates else None
@@ -343,8 +382,12 @@ class GeminiClient:
                     if bagian.text and not bagian.thought:
                         on_delta(bagian.text)
                     _tambah_bagian(parts, bagian)
+        except Exception as exc:
+            hasil = _label_galat(exc)
+            raise
         finally:
             getattr(aliran, "close", lambda: None)()
+            self._catat_permintaan("stream", mulai, chunk_pertama_ms, hasil)
         return parts, alasan_selesai
 
     @staticmethod

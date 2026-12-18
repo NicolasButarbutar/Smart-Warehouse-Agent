@@ -1,6 +1,7 @@
 """Pengujian GeminiClient: permintaan disusun SDK asli, hanya lapisan HTTP yang ditiru."""
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -523,3 +524,41 @@ def test_model_gemini_2_memakai_anggaran_bukan_tingkat(monkeypatch):
     _bersihkan_env_berpikir(monkeypatch)
     cfg = GeminiClient(api_key="kunci-uji", model="gemini-2.5-flash").berpikir
     assert cfg.thinking_budget == 512 and cfg.thinking_level is None
+
+
+# --- log durasi permintaan -------------------------------------------------
+
+
+def test_tiap_permintaan_dicatat_satu_baris_termasuk_percobaan_ulang(caplog):
+    klien = _klien_gagal(_api(503, "UNAVAILABLE"), _balasan("pulih"))
+    with caplog.at_level("INFO", logger="gudang.llm"):
+        klien.generate([], [], "sistem")
+    baris = [r.getMessage() for r in caplog.records if r.getMessage().startswith("llm model=")]
+    assert len(baris) == 2
+    assert "cara=biasa" in baris[0] and "hasil=galat:ServerError:503" in baris[0]
+    assert "model=gemini-3.5-flash" in baris[1] and "chunk_pertama=-" in baris[1] and "hasil=berhasil" in baris[1]
+    assert "total=" in baris[1] and "kunci-uji" not in " ".join(baris)
+
+
+def test_log_stream_memuat_waktu_chunk_pertama(caplog):
+    klien = _klien_stream([_chunk(types.Part(text="Halo."))])
+    with caplog.at_level("INFO", logger="gudang.llm"):
+        klien.generate([], [], "sistem", on_delta=lambda t: None)
+    baris = [r.getMessage() for r in caplog.records if r.getMessage().startswith("llm model=")]
+    assert len(baris) == 1 and "cara=stream" in baris[0] and "hasil=berhasil" in baris[0]
+    assert re.search(r"chunk_pertama=\d+ms total=\d+ms", baris[0])
+
+
+def test_log_terminal_dipasang_sekali_dengan_awalan_swa(capsys):
+    lama = (list(llm_client.log.handlers), llm_client.log.level, llm_client.log.propagate)
+    try:
+        llm_client.log.handlers.clear()
+        llm_client.pasang_log_terminal()
+        llm_client.pasang_log_terminal()
+        assert len(llm_client.log.handlers) == 1
+        llm_client.log.info("llm model=uji")
+        assert capsys.readouterr().err == "swa: llm model=uji\n"
+    finally:
+        llm_client.log.handlers[:] = lama[0]
+        llm_client.log.setLevel(lama[1])
+        llm_client.log.propagate = lama[2]

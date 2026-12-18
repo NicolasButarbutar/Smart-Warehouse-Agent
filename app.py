@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from agent_runtime import AgentRuntime
+from llm_client import pasang_log_terminal
 from ui.app_builder import APP_CSS, APP_JS, build_blocks
 from ui.tema import buat_tema
 
@@ -21,6 +22,7 @@ def main() -> int:
     parser.add_argument("--demo", action="store_true", help="Paksa mode demo tanpa Gemini")
     parser.add_argument("--share", action="store_true", help="Aktifkan tautan publik Gradio")
     args = parser.parse_args()
+    pasang_log_terminal()
 
     runtime = AgentRuntime(mode="demo" if args.demo else None)
     runtime.start(tunggu=False)

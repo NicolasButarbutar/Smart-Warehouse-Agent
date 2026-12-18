@@ -104,7 +104,7 @@ ReAct Agent (src/agent_core.py: Gemini / FakeLLM)
 
 - **`Basis Pengetahuan: Galat (0 dok)`**: jalankan `uv run python src/kb_pipeline.py ingest` terlebih dahulu.
 - **Kuota habis / `429`**: tunggu hingga kuota API pulih atau jalankan dengan `--demo`.
-- **Jawaban Gemini lambat atau berakhir "Layanan terlalu lama merespons"**: lama model berpikir sangat memengaruhi waktu tunggu. Bawaan aplikasi adalah berpikir singkat (`low`). Lewat `.env` atau environment dapat diatur:
+- **Jawaban Gemini lambat atau berakhir "Layanan terlalu lama merespons"**: pada pengukuran `scripts/cek_latensi.py`, jalur *streaming* Gemini Flash menunggu sekitar 2 menit di server Google untuk jawaban satu kata, sedangkan jalur biasa sekitar 5 detik (satu sampel per jalur), jadi penyebabnya bukan lama berpikir. Terminal mencatat durasi tiap permintaan (`swa: llm model=... cara=... total=...`). Bawaan aplikasi tetap berpikir singkat (`low`). Lewat `.env` atau environment dapat diatur:
   - `GEMINI_THINKING_LEVEL` = `minimal` / `low` / `medium` / `high` (makin tinggi makin lambat);
   - `GEMINI_THINKING_BUDGET` = jumlah token berpikir, dipakai bila `GEMINI_THINKING_LEVEL` kosong.
 
