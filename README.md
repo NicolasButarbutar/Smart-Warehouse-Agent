@@ -125,7 +125,7 @@ ReAct Agent (src/agent_core.py: Gemini / FakeLLM)
 ```bash
 uv run pytest tests/
 ```
-Saat ini terdapat **434 tes** yang mencakup validasi data, algoritma rute/penjadwalan, basis pengetahuan, server MCP, inti agen ReAct, runtime, pemformatan UI, dan antarmuka Gradio.
+Saat ini terdapat **452 tes** yang mencakup validasi data, algoritma rute/penjadwalan, basis pengetahuan, server MCP, inti agen ReAct, runtime, pemformatan UI, dan antarmuka Gradio.
 
 ---
 
