@@ -517,3 +517,16 @@ def test_rejected_input_uses_gr_skip_and_toast_observer_in_js():
     assert outputs[0][0] == gr.skip()
     assert outputs[0][1] == gr.skip()
     assert "MutationObserver" in APP_JS and "Peringatan" in APP_JS
+
+
+def test_penomoran_sumber_per_giliran_mulai_dari_satu():
+    from ui.app_builder import _format_hasil_akhir
+    from ui.formatters import format_kartu_sumber
+
+    sumber = [
+        {"nomor": 1, "doc_id": "SOP-05", "judul": "SOP Mutu", "bab": "1. Umum", "teks": "Isi.", "similarity": 0.7, "dikutip": True},
+    ]
+    html = format_kartu_sumber(sumber)
+    assert 'id="sumber-1"' in html
+    assert "[1]" in html
+    assert "[4]" not in html

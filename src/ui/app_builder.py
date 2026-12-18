@@ -475,6 +475,10 @@ def chat_handler(
             sumber.append(item)
         elif item.get("dikutip"):
             sumber.append({**item, "dari_sebelumnya": True})
+    sumber = [
+        {**item, "nomor": idx}
+        for idx, item in enumerate(sumber, start=1)
+    ]
     final_tampil = _format_hasil_akhir(res, sumber)
 
     if res.stopped_reason == "final_answer":
