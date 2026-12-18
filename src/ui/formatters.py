@@ -5,7 +5,9 @@ from __future__ import annotations
 import html
 import json
 import re
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Set, Tuple
+from zoneinfo import ZoneInfo
 
 CITATION_RE = re.compile(r"\[([A-Za-z0-9_-]+)\s*,\s*([^\]]+)\]")
 MAX_INPUT_CHARS = 2000
@@ -198,6 +200,51 @@ def format_kartu_sumber(
     return "\n".join(kartu)
 
 
+NAMA_BULAN = ("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
+ZONA_TAMPIL = "Asia/Jakarta"
+SINGKATAN_ZONA = {7: "WIB", 8: "WITA", 9: "WIT"}
+
+
+def label_mode(mode: str, model: str) -> str:
+    """Teks mode tanpa pengulangan: "demo (FakeLLM)" atau "gemini (gemini-3.5-flash)"."""
+    mode, model = str(mode or "-"), str(model or "-")
+    if model == "-" or model.lower() == mode.lower():
+        return mode
+    if model.lower().startswith(mode.lower() + " "):  # model sudah diawali nama mode: "demo (FakeLLM)"
+        return model
+    return f"{mode} ({model})"
+
+
+def format_waktu(iso: Any) -> str:
+    """Waktu ISO menjadi "18 Des 2026, 14.20 WIB". Nilai yang bukan ISO ditampilkan apa adanya.
+
+    Memakai zona Asia/Jakarta; bila data zona tidak tersedia, memakai waktu lokal komputer.
+    """
+    if not iso:
+        return "-"
+    try:
+        waktu = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except ValueError:
+        return str(iso)
+    if waktu.tzinfo is None:
+        return str(iso)
+    try:
+        lokal = waktu.astimezone(ZoneInfo(ZONA_TAMPIL))
+    except Exception:  # pragma: no branch - tzdata tidak terpasang
+        lokal = waktu.astimezone()
+    selisih = int(lokal.utcoffset().total_seconds() // 60)
+    jam, menit = divmod(abs(selisih), 60)
+    zona = SINGKATAN_ZONA.get(selisih / 60) or f"UTC{'-' if selisih < 0 else '+'}{jam:02d}.{menit:02d}"
+    return f"{lokal.day} {NAMA_BULAN[lokal.month - 1]} {lokal.year}, {lokal:%H.%M} {zona}"
+
+
+def _ms_bulat(nilai: Any) -> str:
+    """Durasi milidetik sebagai bilangan bulat (0,5 dibulatkan ke atas); "-" bila belum ada."""
+    if isinstance(nilai, (int, float)):
+        return str(int(nilai + 0.5))
+    return "-" if nilai is None else html.escape(str(nilai))
+
+
 def format_status_sistem(status: Dict[str, Any]) -> str:
     """Merender panel status sistem (MCP, KB, LLM, dan tabel statistik alat)."""
     mcp = status.get("mcp", {})
@@ -242,8 +289,8 @@ def format_status_sistem(status: Dict[str, Any]) -> str:
             f"<tr><td><code>{html.escape(nama)}</code></td>"
             f"<td>{stat.get('dipanggil', 0)}</td>"
             f"<td>{stat.get('gagal', 0)}</td>"
-            f"<td>{terakhir if terakhir is not None else '-'}</td>"
-            f"<td>{rata if rata is not None else '-'}</td></tr>"
+            f"<td>{_ms_bulat(terakhir)}</td>"
+            f"<td>{_ms_bulat(rata)}</td></tr>"
         )
     if not rows:
         rows = '<tr><td colspan="5"><em>Belum ada alat dipanggil</em></td></tr>'
@@ -251,12 +298,13 @@ def format_status_sistem(status: Dict[str, Any]) -> str:
     return (
         '<div class="swa-status-panel">'
         f'  <div class="swa-status-block"><strong>MCP</strong>: {mcp_lamp} '
-        f'({mcp_count} alat, sejak {html.escape(str(mcp.get("sejak") or "-"))})</div>'
+        f'({mcp_count} alat, sejak {html.escape(format_waktu(mcp.get("sejak")))})</div>'
         f'  <div class="swa-status-block"><strong>Basis Pengetahuan</strong>: {kb_lamp} '
         f'({kb_dok if kb_dok is not None else "-"} dok / {kb_chunk if kb_chunk is not None else "-"} chunk, '
         f'model: <code>{html.escape(str(kb_model))}</code>)</div>'
-        f'  <div class="swa-status-block"><strong>LLM</strong>: {html.escape(str(llm.get("mode", "-")))} '
-        f'(<code>{html.escape(str(llm.get("model", "-")))}</code>, kunci tersedia: {kunci_ada}){cadangan_teks}</div>'
+        f'  <div class="swa-status-block"><strong>LLM</strong>: '
+        f'{html.escape(label_mode(llm.get("mode", "-"), llm.get("model", "-")))}, '
+        f'kunci tersedia: {kunci_ada}{cadangan_teks}</div>'
         '  <div class="swa-table-wrap">'
         '  <table class="swa-tool-table">'
         '    <thead><tr><th>Alat</th><th>Dipanggil</th><th>Gagal</th><th>Terakhir</th><th>Rata-rata</th></tr></thead>'

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -16,6 +17,8 @@ from ui.formatters import (  # noqa: E402
     format_kartu_sumber,
     format_pesan_galat,
     format_status_sistem,
+    format_waktu,
+    label_mode,
     konversi_sitasi,
     validasi_input,
 )
@@ -116,7 +119,9 @@ def test_format_status_sistem_skema_runtime_dan_legacy():
     assert "swa-dot-ok" in rt_html and "Siap" in rt_html
     assert "18 dok / 245 chunk" in rt_html
     assert "cek_stok" in rt_html
-    assert "12.5" in rt_html
+    assert "<td>14</td><td>13</td>" in rt_html and "12.5" not in rt_html
+    assert "sejak 17 Des 2026, 16.00 WIB" in rt_html and "+00:00" not in rt_html
+    assert "demo (FakeLLM)" in rt_html and "demo (demo" not in rt_html
 
     # Skema legacy
     legacy_html = format_status_sistem({
@@ -205,3 +210,47 @@ def test_label_awam_dan_tabel_pendek():
     st = format_status_sistem({"mcp": {}, "kb": {}, "llm": {}, "alat": {}})
     assert "<th>Terakhir</th><th>Rata-rata</th>" in st
     assert "Satuan waktu dalam milidetik (ms)." in st
+
+
+@pytest.mark.parametrize("mode,model,harapan", [
+    ("demo", "demo (FakeLLM)", "demo (FakeLLM)"),
+    ("gemini", "gemini-3.5-flash", "gemini (gemini-3.5-flash)"),
+    ("gemini", "gemini-3.5-flash-lite", "gemini (gemini-3.5-flash-lite)"),
+    ("demo", "-", "demo"),
+    ("Demo", "FakeLLM", "Demo (FakeLLM)"),
+])
+def test_label_mode_tidak_berulang(mode, model, harapan):
+    assert label_mode(mode, model) == harapan
+    status = format_status_sistem({"llm": {"mode": mode, "model": model}})
+    assert f"<strong>LLM</strong>: {harapan}, kunci tersedia" in status
+
+
+@pytest.mark.parametrize("iso,harapan", [
+    ("2026-12-18T07:20:57+00:00", "18 Des 2026, 14.20 WIB"),
+    ("2026-12-18T07:20:57Z", "18 Des 2026, 14.20 WIB"),
+    ("2026-07-31T18:05:00+00:00", "1 Agu 2026, 01.05 WIB"),
+    (None, "-"),
+    ("10:00", "10:00"),
+])
+def test_format_waktu_lokal(iso, harapan):
+    assert format_waktu(iso) == harapan
+
+
+def test_format_waktu_tanpa_data_zona_memakai_waktu_komputer(monkeypatch):
+    import ui.formatters as formatters
+
+    def tanpa_zona(_nama):
+        raise KeyError("tzdata tidak ada")
+
+    monkeypatch.setattr(formatters, "ZoneInfo", tanpa_zona)
+    hasil = format_waktu("2026-12-18T07:20:57+00:00")
+    assert re.fullmatch(r"\d{1,2} Des 2026, \d{2}\.\d{2} (WIB|WITA|WIT|UTC[+-]\d{2}\.\d{2})", hasil)
+
+
+def test_durasi_tabel_alat_bilangan_bulat():
+    status = format_status_sistem({"alat": {
+        "cek_stok": {"dipanggil": 1, "gagal": 0, "durasi_terakhir_ms": 1454, "rata2_ms": 1454.0},
+        "rute": {"dipanggil": 0, "gagal": 0, "durasi_terakhir_ms": None, "rata2_ms": None},
+    }})
+    assert "<td>1454</td><td>1454</td>" in status and "1454.0" not in status
+    assert "<td>-</td><td>-</td>" in status

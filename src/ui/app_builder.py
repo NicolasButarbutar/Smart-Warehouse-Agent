@@ -21,6 +21,7 @@ from ui.formatters import (
     format_pesan_galat,
     format_status_sistem,
     konversi_sitasi,
+    label_mode,
     titik_status,
     validasi_input,
 )
@@ -141,14 +142,13 @@ def _runtime_sibuk(st: Dict[str, Any]) -> bool:
 def _render_header(st: Dict[str, Any]) -> str:
     siap = _runtime_siap(st)
     llm = st.get("llm", {})
-    mode = html.escape(str(llm.get("mode", "demo")))
-    model = html.escape(str(llm.get("model", "-")))
+    label = html.escape(label_mode(llm.get("mode", "demo"), llm.get("model", "-")))
     badge_siap = titik_status("ok", "Siap") if siap else titik_status("run", "Memuat…")
     return (
         '<div class="swa-header">'
         '  <div><h1>Smart Warehouse Agent</h1><p><span class="swa-kel">Kelompok 19</span> • Asisten Operasional &amp; Kebijakan Gudang</p></div>'
         '  <div class="swa-badges">'
-        f'    <span class="swa-pill">Mode: {mode} ({model})</span>'
+        f'    <span class="swa-pill">Mode: {label}</span>'
         f'    <span class="swa-pill swa-pill-status">{badge_siap}</span>'
         '  </div>'
         '</div>'
