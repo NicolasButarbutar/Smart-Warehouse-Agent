@@ -271,8 +271,9 @@ def test_chat_handler_invalid_input_rejected(bad_input):
     runtime = _FakeRuntime()
     outputs = list(chat_handler(bad_input, [], [], [], "sesi-1", runtime))
     assert len(outputs) == 1
-    assert outputs[0][0] == []
-    assert outputs[0][2] == []
+    import gradio as gr
+    assert outputs[0][0] == gr.skip()
+    assert outputs[0][2] == gr.skip()
     assert runtime.calls == []
 
 
@@ -504,3 +505,15 @@ def test_skrip_demo_multiturn_dan_chilled():
     jwb = agent_runtime._susun_jawaban("Bagaimana aturan penyimpanan produk chilled?", selesai)
     assert "chilled" in jwb.lower()
     assert jwb.count("[SOP-03, 2. Suhu]") == 2
+
+
+def test_rejected_input_uses_gr_skip_and_toast_observer_in_js():
+    import gradio as gr
+    from ui.app_builder import APP_JS
+
+    runtime = _FakeRuntime()
+    outputs = list(chat_handler("   ", ["chat"], ["hist"], ["prior"], "sesi-1", runtime))
+    assert len(outputs) == 1
+    assert outputs[0][0] == gr.skip()
+    assert outputs[0][1] == gr.skip()
+    assert "MutationObserver" in APP_JS and "Peringatan" in APP_JS

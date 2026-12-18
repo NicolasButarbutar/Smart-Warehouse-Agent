@@ -814,3 +814,16 @@ def test_prompt_perbaikan_terdekat_dan_larangan_menambah_istilah():
     assert "perbaikan yang TERDEKAT dengan permintaan pengguna" in prompt
     assert "3 staf per shift tidak layak, coba 2 staf, bukan langsung 1" in prompt
     assert "Jangan menambah istilah, singkatan, atau rincian yang tidak ada di potongan dokumen" in prompt
+
+
+def test_validate_citations_prior_chunks_tanpa_cari_dokumen_tidak_memicu_peringatan():
+    prior = [{"doc_id": "SOP-03", "bab": "2. Suhu", "teks": "Suhu 2-8 C."}]
+    ok, issues = agent_core.validate_citations(
+        "Stok SKU-M003 saat ini 10 unit.", prior, cek_tanpa_sitasi=False
+    )
+    assert ok and issues == []
+
+    ok2, issues2 = agent_core.validate_citations(
+        "Suhu wajib dijaga.", prior, cek_tanpa_sitasi=True
+    )
+    assert not ok2 and any("tanpa menyertakan sitasi" in i for i in issues2)
