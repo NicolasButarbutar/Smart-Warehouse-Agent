@@ -3,7 +3,7 @@
     uv run --extra report python docs/build_report_m5.py
 
 Dibaca saat pembangunan: konstanta pada src/, palet tema, daftar alat server MCP, keluaran `pytest`,
-`git log`, dan tabel peran pada README.md. Angka pengukuran latensi dan hasil uji browser dicatat
+dan tabel peran pada README.md. Angka pengukuran latensi dan hasil uji browser dicatat
 manual di bagian atas berkas ini (LATENSI dan UJI_BROWSER). Gambar dibaca dari docs/img/m5/; gambar
 yang belum ada diganti kotak kosong bernomor. Tautan video demo bawaan ada di VIDEO_DEMO_URL; ENV bernama sama menimpanya.
 """
@@ -239,19 +239,6 @@ class Report:
 # ---------------------------------------------------------------------------
 # Data dari repositori
 # ---------------------------------------------------------------------------
-
-def git(*args: str) -> str:
-    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8").stdout.strip()
-
-
-def commit_milestone_5() -> list:
-    """[(hash, tanggal, pesan)] sejak cabang milestone-4, urut lama ke baru."""
-    for dasar in ("milestone-4", "origin/milestone-4", "v0.4-milestone4"):
-        if git("rev-parse", "--verify", "--quiet", dasar):
-            keluaran = git("log", f"{dasar}..HEAD", "--reverse", "--format=%h|%ad|%s", "--date=short")
-            return [tuple(b.split("|", 2)) for b in keluaran.splitlines()]
-    raise SystemExit("Cabang atau tag Milestone 4 tidak ditemukan.")
-
 
 def peran_dari_readme() -> list:
     """Tabel Anggota Tim pada README.md: (nama, NIM, kolom "Peran M5"), urut NIM."""
@@ -599,14 +586,6 @@ def bab_penutup(rep: Report, peran: list, hasil: dict) -> None:
     ])
 
 
-def lampiran(rep: Report, commit: list) -> None:
-    rep.h1("Lampiran. Daftar Commit Milestone 5")
-    rep.p(f"Keluaran {k('git log milestone-4..HEAD')} pada saat laporan dibuat ({len(commit)} commit, urut dari yang terlama).")
-    rep.table("Tabel L.1 Commit pada branch milestone-5",
-              [["Commit", "Tanggal", "Pesan"]] + [[k(h), tgl, escape(pesan)] for h, tgl, pesan in commit],
-              [1.9, 2.0, 12.1], fontsize=7.6)
-
-
 def build(rep: Report, args) -> None:
     hasil = jalankan_pytest(args.pytest_log)
     peran = peran_dari_readme()
@@ -619,7 +598,6 @@ def build(rep: Report, args) -> None:
     bab_pengujian(rep, hasil)
     bab_kendala(rep)
     bab_penutup(rep, peran, hasil)
-    lampiran(rep, commit_milestone_5())
 
 
 def main() -> None:
