@@ -247,11 +247,15 @@ def commit_milestone_5() -> list:
 
 
 def peran_dari_readme() -> list:
-    """Baris tabel "### Milestone 5" pada README.md: (nama, NIM, kontribusi)."""
+    """Tabel Anggota Tim pada README.md: (nama, NIM, kolom "Peran M5"), urut NIM."""
     teks = (ROOT / "README.md").read_text(encoding="utf-8")
-    bagian = teks[teks.index("### Milestone 5"):teks.index("### Milestone 1-4")]
-    return [tuple(c.strip() for c in b.strip().strip("|").split("|"))
-            for b in bagian.splitlines() if re.search(r"\| \d{2}S\d{5} \|", b)]
+    baris = [[c.strip() for c in b.strip().strip("|").split("|")]
+             for b in teks.splitlines() if b.startswith("|")]
+    judul = next(b for b in baris if "Peran M5" in b)
+    kolom = judul.index("Peran M5")
+    peran = [(b[0], b[1], b[kolom]) for b in baris
+             if len(b) == len(judul) and re.fullmatch(r"\d{2}S\d{5}", b[1])]
+    return sorted(peran, key=lambda p: p[1])
 
 
 def alat_mcp() -> list:
