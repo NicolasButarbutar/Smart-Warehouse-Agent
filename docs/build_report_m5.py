@@ -58,11 +58,13 @@ GAMBAR = [  # (nama berkas, keterangan); nomor gambar mengikuti urutan ini
                       "tampilan waktu lokal dan format ms"),
     ("g2-tooltip", "G2: tooltip pada sitasi [1]"),
     ("g2-sumber", "G2: panel Sumber Dokumen setelah sitasi [1] diklik"),
-    ("g3-multiturn", "G3: frasa \"barang itu\" dipahami sebagai SKU-M003"),
-    ("g4-stop-ulangi", "G4: setelah tombol Stop lalu Ulangi"),
+    ("g3-multiturn", "G3: pertanyaan lanjutan; agen merumuskan ulang kueri cari_dokumen lalu menolak karena "
+                     "prosedur stok habis tidak ada di korpus (gemini-3.5-flash-lite)"),
+    ("g4-stop-ulangi", "G4: rute DOCK_IN ke R15 lewat hitung_rute setelah dikirim ulang (tanda panah LaTeX belum "
+                       "dirender; diperbaiki setelah tangkapan layar ini)"),
     ("galat-timeout", "Kartu galat saat model melewati batas waktu (judul sebelum diperbarui menjadi "
                       "\"Layanan terlalu lama merespons\")"),
-    ("pytest", "Hasil seluruh pengujian pytest"),
+    ("pytest", "Hasil seluruh pengujian pytest (494 tes, diambil sebelum tes perbaikan panah LaTeX ditambahkan)"),
 ]
 
 # Pengukuran latensi (detik), satu sampel per sel, dari keluaran scripts/cek_latensi.py.
@@ -104,9 +106,13 @@ UJI_BROWSER = [(kode, skenario, harapan, STATUS_KHUSUS.get(kode, "Lulus")) for k
      "Tooltip judul dan bab tampil; klik membuka panel Sumber Dokumen dan menyorot kartu",
      "Lulus (direkam pada video demo)"),
     ("G3", "Pertanyaan lanjutan yang menyebut \"barang itu\"",
-     "Rujukan dipahami sebagai SKU-M003 dari giliran sebelumnya", "Lulus (direkam pada video demo)"),
+     "Rujukan dipahami sebagai SKU-M003 dari giliran sebelumnya",
+     "Lulus sebagian: penolakan aman dan koreksi kueri terlihat; rujukan SKU-M003 tidak tampak pada kueri, "
+     "pemakaian riwayat dibuktikan uji otomatis dan B10"),
     ("G4", "Menekan Stop saat jawaban berjalan, lalu Ulangi",
-     "Pertanyaan yang sama dikirim ulang dan giliran lama diganti, tidak ganda", "Lulus (direkam pada video demo)"),
+     "Pertanyaan yang sama dikirim ulang dan giliran lama diganti, tidak ganda",
+     "Lulus: pengiriman ulang dan hitung_rute terlihat; perilaku Stop di tengah jawaban dibuktikan uji otomatis "
+     "(tests/test_app.py, tests/test_stream_cadangan.py)"),
 ]
 
 
@@ -572,6 +578,7 @@ def bab_kendala(rep: Report) -> None:
         ["Gemini Flash sangat lambat, sampai ratusan detik untuk satu pertanyaan.", "Batas waktu dinaikkan, jalur cadangan ditambahkan, durasi dicatat, lalu dipakai Flash-lite (Bagian 5.5)."],
         ["Setelah galat atau Stop, tombol Ulangi mengirim pertanyaan berhasil sebelumnya, bukan pertanyaan yang gagal.", "Diperbaiki: pertanyaan terakhir dicatat sejak awal giliran, dan giliran yang diulang menggantikan tampilan lama."],
         ["Mode demo bukan model bahasa.", "Alat dipilih dari kata kunci dan jawaban disusun dari hasil alat serta paling banyak dua kalimat potongan dokumen. Rujukan lanjutan hanya dikenali untuk frasa seperti \"itu\", \"tersebut\", atau \"barang ini\". Dipakai untuk demonstrasi alur, bukan menilai mutu jawaban."],
+        ["Kuota Gemini habis saat uji ulang.", "Ditangani kartu galat \"Kuota model habis\" tanpa crash."],
     ], [7.0, 9.0], fontsize=8.6)
     rep.p("Keterbatasan yang masih ada: validasi sitasi memeriksa keberadaan sumber, belum kesesuaian isi kalimat dengan sumbernya; jalur cadangan memakai kuota tambahan; dan kuota gratis Gemini membatasi jumlah pengulangan uji (pada Milestone 4 teramati sekitar 20 permintaan per hari per model).")
 

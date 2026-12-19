@@ -478,7 +478,7 @@ Pengaturan lama berpikir dan streaming dijelaskan pada [Pemecahan Masalah](#peme
 uv run pytest tests/ -q
 ```
 
-Saat ini terdapat **494 tes** yang mencakup validasi data, algoritma rute/penjadwalan, basis pengetahuan, server MCP, inti agen ReAct, runtime, pemformatan UI, dan antarmuka Gradio. Seluruh tes berjalan tanpa memanggil Gemini asli dan tanpa mengunduh model: tes memakai `FakeLLM` dan `HashingEmbedder`.
+Saat ini terdapat **508 tes** yang mencakup validasi data, algoritma rute/penjadwalan, basis pengetahuan, server MCP, inti agen ReAct, runtime, pemformatan UI, dan antarmuka Gradio. Seluruh tes berjalan tanpa memanggil Gemini asli dan tanpa mengunduh model: tes memakai `FakeLLM` dan `HashingEmbedder`.
 
 ### Basis Pengetahuan dan Pencarian Semantik (M3)
 
