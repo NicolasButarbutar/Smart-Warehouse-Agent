@@ -19,5 +19,4 @@ Gambar yang belum ada tampil sebagai kotak kosong bernomor di laporan.
 | 7 | `g3-multiturn.png` | G3 "barang itu" dipahami sebagai SKU-M003 |
 | 8 | `g4-stop-ulangi.png` | Setelah Stop lalu Ulangi |
 | 9 | `galat-timeout.png` | Kartu galat "Layanan terlalu lama merespons" |
-| 10 | `cek-latensi.png` | Hasil scripts/cek_latensi.py |
-| 11 | `pytest.png` | Hasil seluruh pytest |
+| 10 | `pytest.png` | Hasil seluruh pytest |

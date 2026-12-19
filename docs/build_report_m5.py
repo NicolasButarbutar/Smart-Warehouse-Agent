@@ -51,14 +51,15 @@ GARIS = colors.HexColor("#b9b8b2")
 GAMBAR = [  # (nama berkas, keterangan); nomor gambar mengikuti urutan ini
     ("tampilan-awal", "Dashboard dalam keadaan Siap, Mode: gemini (gemini-3.5-flash-lite)"),
     ("startup", "Terminal saat app.py dijalankan"),
-    ("g1-jejak", "G1: stok SKU-M003 dengan Jejak Berpikir terbuka"),
-    ("status-sistem", "Panel Status Sistem (9 alat MCP dan cari_dokumen)"),
+    ("g1-jejak", "G1: stok SKU-M003 dengan Jejak Berpikir terbuka (gemini-3.5-flash, tema gelap; "
+                 "total 275 detik sebelum beralih ke flash-lite)"),
+    ("status-sistem", "Panel Status Sistem setelah cek_stok dipanggil (tema gelap)"),
     ("g2-tooltip", "G2: tooltip pada sitasi [1]"),
     ("g2-sumber", "G2: panel Sumber Dokumen setelah sitasi [1] diklik"),
     ("g3-multiturn", "G3: frasa \"barang itu\" dipahami sebagai SKU-M003"),
     ("g4-stop-ulangi", "G4: setelah tombol Stop lalu Ulangi"),
-    ("galat-timeout", "Kartu galat \"Layanan terlalu lama merespons\""),
-    ("cek-latensi", "Hasil scripts/cek_latensi.py"),
+    ("galat-timeout", "Kartu galat saat model melewati batas waktu (judul sebelum diperbarui menjadi "
+                      "\"Layanan terlalu lama merespons\")"),
     ("pytest", "Hasil seluruh pengujian pytest"),
 ]
 
@@ -514,7 +515,6 @@ def bab_stabilitas(rep: Report) -> None:
     rep.p("Pada Pengukuran 1, header " + k("Server-Timing") + " dari Google mencatat sekitar 123 detik dari total permintaan stream, sehingga waktu itu dihabiskan di server, bukan di laptop. Pada Pengukuran 2 jaringan normal (TCP 94 ms, TLS 488 ms, tanpa proxy), tetapi Flash tanpa stream justru lebih lambat (58,8 detik) daripada Flash dengan stream (27,5 detik).")
     rep.p("Dengan demikian latensi Flash sangat berubah-ubah pada kedua jalur dan tidak dapat dikaitkan pada stream saja, sedangkan Flash-lite tetap di bawah 3 detik pada semua sampel. Jalur cadangan dibuat berdasarkan Pengukuran 1; jalur itu tidak membantu ketika permintaan tanpa stream juga lambat.")
     rep.p(f"<b>Keputusan:</b> kelompok memakai {k('gemini-3.5-flash-lite')} dengan streaming asli tetap dipakai, diatur lewat {k('GEMINI_MODEL')} pada {k('.env')}. Model bawaan di kode tetap {k(llm_client.DEFAULT_MODEL)}. Skenario G1 selesai dalam 4,8 detik, dibanding 166 sampai 275 detik dengan Flash. Ketepatan pemanggilan alat oleh Flash-lite belum diuji secara sistematis.")
-    rep.gambar(10)
 
 
 def bab_pengujian(rep: Report, hasil: dict) -> None:
@@ -547,7 +547,7 @@ def bab_pengujian(rep: Report, hasil: dict) -> None:
     rows += [[k(b), ket.get(b, ("-", "-"))[0], pb.get(b, 0), ket.get(b, ("-", "-"))[1]] for b in urut]
     rows.append(["<b>Total</b>", "", f"<b>{hasil['total']}</b>", ""])
     rep.table("Tabel 6.1 Jumlah pengujian per berkas (dihitung dari keluaran pytest)", rows, [5.4, 1.8, 1.4, 7.4], fontsize=8.2)
-    rep.gambar(11)
+    rep.gambar(10)
     rep.h2("6.2 Uji Browser Manual")
     rep.p("Perilaku yang bergantung pada peramban, seperti klik sitasi, tooltip, dan tata letak, diuji secara manual pada 17 dan 18 Desember, sebagian dengan mode demo.")
     rows = [["No.", "Skenario", "Hasil yang diharapkan", "Status"]]
