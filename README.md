@@ -14,7 +14,7 @@
 
 Smart Warehouse Agent adalah proyek AI mahasiswa (Kelompok 19) yang dikembangkan bertahap selama satu semester. Proyek ini mencakup pencarian rute gudang berbasis graf, penjadwalan shift staf menggunakan CSP, basis pengetahuan dokumen enterprise dengan pencarian semantik dan hybrid, agen ReAct yang mengorkestrasi semuanya dengan LLM, RAG, dan MCP, serta dashboard web Gradio untuk memakainya.
 
-Video demo: (menyusul)
+Video demo: [Tonton di YouTube](https://youtu.be/3vQ41E_QIZA)
 
 ---
 

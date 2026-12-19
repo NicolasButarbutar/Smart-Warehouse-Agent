@@ -5,7 +5,7 @@
 Dibaca saat pembangunan: konstanta pada src/, palet tema, daftar alat server MCP, keluaran `pytest`,
 `git log`, dan tabel peran pada README.md. Angka pengukuran latensi dan hasil uji browser dicatat
 manual di bagian atas berkas ini (LATENSI dan UJI_BROWSER). Gambar dibaca dari docs/img/m5/; gambar
-yang belum ada diganti kotak kosong bernomor. Tautan video diambil dari ENV VIDEO_DEMO_URL.
+yang belum ada diganti kotak kosong bernomor. Tautan video demo bawaan ada di VIDEO_DEMO_URL; ENV bernama sama menimpanya.
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ from ui import formatters, tema  # noqa: E402
 from ui.app_builder import CONTOH_PERTANYAAN  # noqa: E402
 
 REPO_URL = "https://github.com/NicolasButarbutar/Smart-Warehouse-Agent"
+VIDEO_DEMO_URL = "https://youtu.be/3vQ41E_QIZA"
 DIR_GAMBAR = ROOT / "docs" / "img" / "m5"
 MUTED = "#52514e"
 HEADER = colors.HexColor("#1f3a5f")
@@ -300,11 +301,11 @@ def sampul(rep: Report, peran: list) -> None:
           ParagraphStyle("t", parent=CENTER, fontSize=17, leading=23, textColor=HEADER, spaceAfter=10))
     rep.p("<b>Tugas 05 / Milestone 5 – Smart Warehouse Management Agent</b>",
           ParagraphStyle("t2", parent=CENTER, fontSize=13, leading=18, spaceAfter=16))
-    video = os.getenv("VIDEO_DEMO_URL", "").strip()
+    video = escape(os.getenv("VIDEO_DEMO_URL", "").strip() or VIDEO_DEMO_URL)
     meta = [["Mata Kuliah", "10S3001 – Kecerdasan Buatan"], ["Kelompok", "19"],
             ["Institusi", "Institut Teknologi Del, 2026"],
             ["Repositori GitHub", f"{REPO_URL} (branch milestone-5)"],
-            ["Video demo", escape(video) if video else "Video demo: [isi tautan]"]]
+            ["Video demo", f'<link href="{video}" color="blue">{video}</link>']]
     t = Table([[Paragraph(f"<b>{a}</b>", CELL), Paragraph(b, CELL)] for a, b in meta], colWidths=[3.8 * cm, 11.7 * cm])
     t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, GARIS), ("TOPPADDING", (0, 0), (-1, -1), 5),
                            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
