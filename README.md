@@ -8,7 +8,7 @@
 [![Dikelola dengan uv](https://img.shields.io/badge/dependency%20manager-uv-6C5CE7?style=for-the-badge)](https://docs.astral.sh/uv/)
 [![Lisensi MIT](https://img.shields.io/badge/lisensi-MIT-green.svg?style=for-the-badge)](LICENSE)
 [![Versi](https://img.shields.io/badge/versi-v0.5--milestone5-blue?style=for-the-badge)](#rencana-pengembangan-roadmap)
-[![Status Proyek](https://img.shields.io/badge/status-on%20progress-yellow?style=for-the-badge)](#rencana-pengembangan-roadmap)
+[![Status Proyek](https://img.shields.io/badge/status-milestone%205%20selesai-brightgreen?style=for-the-badge)](#rencana-pengembangan-roadmap)
 
 </div>
 
@@ -316,7 +316,6 @@ sequenceDiagram
 | **M3** | Basis Pengetahuan Korpus & Vector Semantic Search | Korpus 18 dokumen enterprise, pipeline ingestion dan word-aware chunking, indeks ChromaDB persisten, hybrid search, serta benchmark temu balik dan penolakan kueri out-of-domain. | ✅ Selesai |
 | **M4** | Orkestrasi Agen Cerdas: LLM + RAG + MCP | Agen ReAct (Gemini) dengan `cari_dokumen` (RAG M3), server FastMCP 9 alat di atas SQLite, koreksi diri, validasi sitasi, penolakan aman, dan transkrip thought trace skenario S1–S7. | ✅ Selesai |
 | **M5** | Dashboard Web, Pengujian & Evaluasi | Dashboard Gradio dengan streaming, multi-turn, jejak berpikir, sitasi interaktif, status sistem, penanganan galat, pengujian otomatis, dan laporan `Grup19-Tugas05.pdf`. | ✅ Selesai |
-| **M6 / UAS** | Showcase Live Demo & Portfolio | Demo langsung dan portofolio proyek. | 🔲 Berikutnya |
 
 ## Struktur Direktori
 
@@ -329,7 +328,6 @@ smart-warehouse-agent/
 ├── .python-version
 ├── pyproject.toml, requirements.txt, uv.lock
 ├── app.py                       ← M5: titik masuk dashboard Gradio
-├── Grup19-Tugas04.pdf           ← Laporan teknis M4
 ├── Grup19-Tugas05.pdf           ← Laporan teknis M5
 ├── src/
 │   ├── data_loader.py           ← M1/M2: pemuat dataset dan denah
@@ -379,7 +377,7 @@ smart-warehouse-agent/
         test_isolasi_lingkungan.py                                      ← M5
 ```
 
-Folder `data/processed/` (selain `kb_config.json`), `data/vectorstore/`, dan `data/warehouse.db` berisi keluaran yang dibuat saat program dijalankan; tidak harus tersedia di checkout awal.
+Folder `data/processed/` (selain `kb_config.json`), `data/vectorstore/`, dan `data/warehouse.db` berisi keluaran yang dibuat saat program dijalankan; tidak harus tersedia di checkout awal. Laporan teknis M4 (`Grup19-Tugas04.pdf`) disimpan di branch `milestone-4`.
 
 ## Persiapan & Instalasi
 

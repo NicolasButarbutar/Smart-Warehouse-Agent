@@ -60,8 +60,8 @@ GAMBAR = [  # (nama berkas, keterangan); nomor gambar mengikuti urutan ini
     ("g2-sumber", "G2: panel Sumber Dokumen setelah sitasi [1] diklik"),
     ("g3-multiturn", "G3: pertanyaan lanjutan; agen merumuskan ulang kueri cari_dokumen lalu menolak karena "
                      "prosedur stok habis tidak ada di korpus (gemini-3.5-flash-lite)"),
-    ("g4-stop-ulangi", "G4: rute DOCK_IN ke R15 lewat hitung_rute setelah dikirim ulang (tanda panah LaTeX belum "
-                       "dirender; diperbaiki setelah tangkapan layar ini)"),
+    ("g4-stop-ulangi", "G4: rute DOCK_IN ke R15 lewat hitung_rute (tanda panah LaTeX belum dirender; "
+                       "diperbaiki setelah tangkapan layar ini)"),
     ("galat-timeout", "Kartu galat saat model melewati batas waktu (judul sebelum diperbarui menjadi "
                       "\"Layanan terlalu lama merespons\")"),
     ("pytest", "Hasil seluruh pengujian pytest (494 tes, diambil sebelum tes perbaikan panah LaTeX ditambahkan)"),
@@ -111,8 +111,8 @@ UJI_BROWSER = [(kode, skenario, harapan, STATUS_KHUSUS.get(kode, "Lulus")) for k
      "pemakaian riwayat dibuktikan uji otomatis dan B10"),
     ("G4", "Menekan Stop saat jawaban berjalan, lalu Ulangi",
      "Pertanyaan yang sama dikirim ulang dan giliran lama diganti, tidak ganda",
-     "Lulus: pengiriman ulang dan hitung_rute terlihat; perilaku Stop di tengah jawaban dibuktikan uji otomatis "
-     "(tests/test_app.py, tests/test_stream_cadangan.py)"),
+     "Lulus: hitung_rute dan jawaban rute terlihat setelah pertanyaan dikirim; perilaku Stop dan Ulangi "
+     "dibuktikan uji otomatis (tests/test_app.py, tests/test_stream_cadangan.py)"),
 ]
 
 
@@ -562,7 +562,7 @@ def bab_pengujian(rep: Report, hasil: dict) -> None:
     rep.table("Tabel 6.1 Jumlah pengujian per berkas (dihitung dari keluaran pytest)", rows, [5.4, 1.8, 1.4, 7.4], fontsize=8.2)
     rep.gambar(10)
     rep.h2("6.2 Uji Browser Manual")
-    rep.p("Perilaku yang bergantung pada peramban, seperti klik sitasi, tooltip, dan tata letak, diuji secara manual pada 17 dan 18 Desember, sebagian dengan mode demo.")
+    rep.p("Perilaku yang bergantung pada peramban, seperti klik sitasi, tooltip, dan tata letak, diuji secara manual pada 17 sampai 19 Desember, sebagian dengan mode demo.")
     rows = [["No.", "Skenario", "Hasil yang diharapkan", "Status"]]
     rows += [[kode, escape(s), escape(h), escape(st)] for kode, s, h, st in UJI_BROWSER]
     rep.table("Tabel 6.2 Uji browser manual (skenario B1 sampai B16 dan G1 sampai G4)", rows, [1.1, 4.8, 6.6, 3.5], fontsize=8.0)
