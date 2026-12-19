@@ -118,7 +118,7 @@ ReAct Agent (src/agent_core.py: Gemini / FakeLLM)
 
 - **`Basis Pengetahuan: Galat (0 dok)`**: jalankan `uv run python src/kb_pipeline.py ingest` terlebih dahulu.
 - **Kuota habis / `429`**: tunggu hingga kuota API pulih atau jalankan dengan `--demo`.
-- **Jawaban Gemini lambat atau berakhir "Layanan terlalu lama merespons"**: pada pengukuran `scripts/cek_latensi.py`, jalur *streaming* Gemini Flash menunggu sekitar 2 menit di server Google untuk jawaban satu kata, sedangkan jalur biasa sekitar 5 detik (satu sampel per jalur), jadi penyebabnya bukan lama berpikir. Terminal mencatat durasi tiap permintaan (`swa: llm model=... cara=... total=...`). Bawaan aplikasi tetap berpikir singkat (`low`). Lewat `.env` atau environment dapat diatur:
+- **Jawaban Gemini lambat atau berakhir "Layanan terlalu lama merespons"**: pada dua kali pengukuran `scripts/cek_latensi.py` (18 Desember), waktu Gemini Flash untuk jawaban satu kata berubah-ubah pada kedua jalur: tanpa *streaming* 5,2 lalu 58,8 detik, dengan *streaming* 123 lalu 27,5 detik (satu sampel tiap pengukuran), sedangkan Flash-lite tetap di bawah 3 detik. Jadi penyebabnya bukan lama berpikir dan tidak hanya jalur *streaming*. Terminal mencatat durasi tiap permintaan (`swa: llm model=... cara=... total=...`). Bawaan aplikasi tetap berpikir singkat (`low`). Lewat `.env` atau environment dapat diatur:
   - `GEMINI_THINKING_LEVEL` = `minimal` / `low` / `medium` / `high` (makin tinggi makin lambat);
   - `GEMINI_THINKING_BUDGET` = jumlah token berpikir, dipakai bila `GEMINI_THINKING_LEVEL` kosong.
 
@@ -126,7 +126,7 @@ ReAct Agent (src/agent_core.py: Gemini / FakeLLM)
 - **Streaming lambat (jalur cadangan)**: secara bawaan jawaban diminta lewat *streaming*. Bila potongan pertama belum datang dalam 20 detik, permintaan yang sama diulang tanpa *streaming* dan teksnya tetap ditampilkan bertahap; jejak berpikir mencatat "Jawaban lewat jalur cadangan karena streaming lambat", dan panel Status Sistem menghitungnya. Pengulangan itu memakai **satu permintaan kuota tambahan**. Pengaturan lewat `.env` atau environment:
   - `GEMINI_STREAM` = `auto` (bawaan, dengan cadangan) / `on` (*streaming* saja) / `off` (tanpa *streaming*; paling hemat bila *streaming* selalu lambat);
   - `GEMINI_BATAS_CHUNK_PERTAMA_DETIK` = batas tunggu potongan pertama (bawaan `20`). *Stream* yang sudah mulai mengalir tidak dipotong.
-- **Model Flash lambat**: isi `GEMINI_MODEL=gemini-3.5-flash-lite` lalu jalankan ulang. Pada pengukuran satu sampel, model ini menjawab sekitar 3 detik; ketepatan pemanggilan alatnya belum diuji sebanyak Flash.
+- **Model Flash lambat**: isi `GEMINI_MODEL=gemini-3.5-flash-lite` lalu jalankan ulang. Pada dua kali pengukuran, model ini menjawab di bawah 3 detik; ketepatan pemanggilan alatnya belum diuji sebanyak Flash.
 - **Startup lambat di laptop RAM kecil**: tunggu lencana `Siap` (1–3 menit) dan tutup aplikasi berat lain.
 - **Port sudah terpakai**: jalankan dengan `--port 7865` (atau port lain yang kosong).
 - **`failed to hardlink file ... incompatible hardlinks (os error 396)`** (folder proyek di OneDrive): sudah diatasi dengan `link-mode = "copy"` di `pyproject.toml`. Bila masih muncul, jalankan di PowerShell:
