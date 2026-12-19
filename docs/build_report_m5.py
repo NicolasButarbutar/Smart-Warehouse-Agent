@@ -65,23 +65,44 @@ GAMBAR = [  # (nama berkas, keterangan); nomor gambar mengikuti urutan ini
 # Pengukuran latensi (detik), satu sampel per sel, dari keluaran scripts/cek_latensi.py.
 LATENSI = [
     # (skenario, pengukuran 1: 18 Des, pengukuran 2: 18 Des 15.11 WIB)
-    ("gemini-3.5-flash, non-stream", "5,1", "58,8"),
+    ("gemini-3.5-flash, non-stream", "5,2", "58,8"),
     ("gemini-3.5-flash, stream", "123", "27,5"),
     ("gemini-3.5-flash-lite, non-stream", "2,7", "1,0"),
     ("gemini-3.5-flash-lite, stream", "tidak diukur", "1,2"),
 ]
 
-# Uji browser manual: (kode, skenario, hasil yang diharapkan, status). Lengkapi bagian "[isi: ...]".
-UJI_BROWSER = [(str(i), f"[isi: skenario {i}]", "[isi: hasil yang diharapkan]", "[isi: status]") for i in range(1, 17)] + [
+# Uji browser manual (17-18 Desember, sebagian dengan mode demo): (kode, skenario, hasil yang diharapkan, status).
+UJI_BROWSER = [(kode, skenario, harapan, "Lulus") for kode, skenario, harapan in (
+    ("B1", "Membuka dashboard saat pemuatan", "Lencana Memuat… lalu Siap; masukan terkunci sampai siap"),
+    ("B2", "Bertanya stok SKU-M003", "Alat cek_stok dipanggil; jawaban dan Jejak Berpikir tampil"),
+    ("B3", "Mengarahkan kursor ke sitasi [n]", "Tooltip judul — bab tampil"),
+    ("B4", "Mengeklik sitasi [n]", "Tab Sumber Dokumen terbuka; kartu disorot"),
+    ("B5", "Kartu sumber", "Satu kartu per dokumen dan bab, tanpa duplikat"),
+    ("B6", "Penomoran sumber", "Dimulai dari [1] pada tiap giliran"),
+    ("B7", "Panel sumber lintas giliran",
+     "Hanya sumber giliran ini; kutipan lama diberi lencana \"dari pertanyaan sebelumnya\""),
+    ("B8", "Jawaban stok tanpa dokumen",
+     "Tidak ada catatan sitasi keliru; panel menampilkan \"Giliran ini tidak memakai dokumen.\""),
+    ("B9", "Mengirim masukan kosong", "Peringatan berjudul \"Peringatan\"; chat dan panel tidak berubah"),
+    ("B10", "Pertanyaan lanjutan \"barang itu\"", "Dirujuk ke SKU-M003"),
+    ("B11", "Pertanyaan di luar domain (THR)", "Kalimat penolakan baku"),
+    ("B12", "Tabel Status Sistem", "Nama alat tidak terpotong; satuan ms"),
+    ("B13", "Kartu galat saat model terlalu lama",
+     "Judul awam \"Layanan terlalu lama merespons\", tanpa exception"),
+    ("B14", "Percakapan baru", "Chat, sumber, dan riwayat kosong"),
+    ("B15", "Mode Sesi Gemini/Demo", "Mode dapat dipilih per sesi"),
+    ("B16", "Tema ?__theme=light atau dark", "Warna terbaca pada kedua mode"),
+)] + [
     ("G1", "Menanyakan stok SKU-M003 dan membuka Jejak Berpikir",
      "Alat cek_stok dipanggil, jawaban memuat stok, jejak menampilkan alasan, alat, dan durasi",
-     "Selesai dalam 4,8 detik dengan flash-lite; [isi: status]"),
+     "Lulus (4,8 detik dengan flash-lite)"),
     ("G2", "Mengarahkan kursor lalu mengeklik sitasi [1]",
-     "Tooltip judul dan bab tampil; klik membuka panel Sumber Dokumen dan menyorot kartu", "[isi: status]"),
+     "Tooltip judul dan bab tampil; klik membuka panel Sumber Dokumen dan menyorot kartu",
+     "Lulus (direkam pada video demo)"),
     ("G3", "Pertanyaan lanjutan yang menyebut \"barang itu\"",
-     "Rujukan dipahami sebagai SKU-M003 dari giliran sebelumnya", "[isi: status]"),
+     "Rujukan dipahami sebagai SKU-M003 dari giliran sebelumnya", "Lulus (direkam pada video demo)"),
     ("G4", "Menekan Stop saat jawaban berjalan, lalu Ulangi",
-     "Pertanyaan yang sama dikirim ulang dan giliran lama diganti, tidak ganda", "[isi: status]"),
+     "Pertanyaan yang sama dikirim ulang dan giliran lama diganti, tidak ganda", "Lulus (direkam pada video demo)"),
 ]
 
 
@@ -528,10 +549,10 @@ def bab_pengujian(rep: Report, hasil: dict) -> None:
     rep.table("Tabel 6.1 Jumlah pengujian per berkas (dihitung dari keluaran pytest)", rows, [5.4, 1.8, 1.4, 7.4], fontsize=8.2)
     rep.gambar(11)
     rep.h2("6.2 Uji Browser Manual")
-    rep.p("Perilaku yang bergantung pada peramban, seperti klik sitasi, tooltip, dan tata letak, diuji secara manual.")
+    rep.p("Perilaku yang bergantung pada peramban, seperti klik sitasi, tooltip, dan tata letak, diuji secara manual pada 17 dan 18 Desember, sebagian dengan mode demo.")
     rows = [["No.", "Skenario", "Hasil yang diharapkan", "Status"]]
     rows += [[kode, escape(s), escape(h), escape(st)] for kode, s, h, st in UJI_BROWSER]
-    rep.table("Tabel 6.2 Uji browser manual (skenario 1 sampai 16 dan G1 sampai G4)", rows, [1.1, 4.8, 6.0, 4.1], fontsize=8.0)
+    rep.table("Tabel 6.2 Uji browser manual (skenario B1 sampai B16 dan G1 sampai G4)", rows, [1.1, 4.8, 6.6, 3.5], fontsize=8.0)
 
 
 def bab_kendala(rep: Report) -> None:
