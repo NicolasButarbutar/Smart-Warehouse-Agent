@@ -12,6 +12,12 @@ from zoneinfo import ZoneInfo
 CITATION_RE = re.compile(r"\[([A-Za-z0-9_-]+)\s*,\s*([^\]]+)\]")
 MAX_INPUT_CHARS = 2000
 LABEL_RE = re.compile(r"(?<![`\w-])(SKU-[A-Z]\d{3}|ORD-\d{8}-\d{3})(?![`\w-])")
+# Model kadang menulis panah dengan notasi LaTeX; chat tidak merender $...$ sehingga tampil mentah.
+PANAH_LATEX = {"rightarrow": "→", "to": "→", "Rightarrow": "⇒", "leftarrow": "←"}
+PANAH_LATEX_RE = re.compile(
+    r"\$[ \t]*\\(rightarrow|to|Rightarrow|leftarrow)[ \t]*\$"  # diapit tanda dolar
+    r"|\\(rightarrow|Rightarrow|leftarrow)(?![A-Za-z])"  # tanpa dolar; \to polos dibiarkan
+)
 
 
 def titik_status(tingkat: str, teks: str) -> str:
@@ -22,6 +28,11 @@ def titik_status(tingkat: str, teks: str) -> str:
 def _label_kiriman(teks_escape: str) -> str:
     """Membungkus ID barang/pesanan pada teks biasa sebagai label bergaya kiriman."""
     return LABEL_RE.sub(r'<span class="swa-label">\1</span>', teks_escape)
+
+
+def ubah_panah_latex(teks: Optional[str]) -> str:
+    """Mengganti notasi panah LaTeX sederhana dengan karakter Unicode; teks lain tidak diubah."""
+    return PANAH_LATEX_RE.sub(lambda m: PANAH_LATEX[m.group(1) or m.group(2)], teks or "")
 
 
 def _norm(text: str) -> str:
@@ -42,6 +53,7 @@ def konversi_sitasi(teks: str, sumber: List[Dict[str, Any]]) -> str:
     """Mengganti sitasi [doc_id, bab] dengan penanda interaktif [n] secara aman (escape HTML)."""
     if not teks:
         return ""
+    teks = ubah_panah_latex(teks)
     peta: Dict[Tuple[str, str], Tuple[int, Dict[str, Any]]] = {}
     for idx, item in enumerate(sumber, start=1):
         kunci = (_norm(str(item.get("doc_id", ""))), _norm(str(item.get("bab", ""))))

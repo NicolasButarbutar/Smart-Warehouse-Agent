@@ -713,3 +713,21 @@ def test_catatan_giliran_terpasang_pada_semua_event_dan_bertahan_per_sesi():
     sesi_a, sesi_b = SessionState(demo), SessionState(demo)
     sesi_a[state._id]["pertanyaan"] = "A"
     assert sesi_a[state._id] == {"pertanyaan": "A"} and sesi_b[state._id] == {}
+
+
+def test_draf_streaming_dan_jawaban_akhir_tanpa_notasi_panah_latex():
+    jawaban = r"Rute: DOCK_IN $\rightarrow$ STAGING"
+
+    def ask(question, *, on_event=None, **kw):
+        for potong in (r"Rute: DOCK_IN $\right", r"arrow$ STAGING"):  # notasi terbelah dua potongan
+            on_event({"type": "answer_delta", "text": potong})
+        on_event({"type": "answer_checking", "text": jawaban})
+        return agent_core.AgentResult(question=question, answer=jawaban, stopped_reason="final_answer")
+
+    keluaran = list(chat_handler("Rute ke STAGING?", [], [], [], "sesi-panah", _FakeRuntime(ask_fn=ask),
+                                 threading.Event()))
+    isi = [keluar[0][-1].content for keluar in keluaran]
+    assert any("sedang ditulis" in t and "DOCK_IN → STAGING" in t for t in isi)
+    assert any("memeriksa sitasi" in t and "DOCK_IN → STAGING" in t for t in isi)
+    assert "DOCK_IN → STAGING" in isi[-1] and "rightarrow" not in isi[-1]
+    assert keluaran[-1][2][-1]["content"] == jawaban  # riwayat untuk model tetap teks asli

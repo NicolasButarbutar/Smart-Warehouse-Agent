@@ -20,6 +20,7 @@ from ui.formatters import (  # noqa: E402
     format_waktu,
     label_mode,
     konversi_sitasi,
+    ubah_panah_latex,
     validasi_input,
 )
 
@@ -254,3 +255,34 @@ def test_durasi_tabel_alat_bilangan_bulat():
     }})
     assert "<td>1454</td><td>1454</td>" in status and "1454.0" not in status
     assert "<td>-</td><td>-</td>" in status
+
+
+@pytest.mark.parametrize("mentah, hasil", [
+    (r"A $\rightarrow$ B", "A → B"),
+    (r"A \rightarrow B", "A → B"),
+    (r"A $\to$ B", "A → B"),
+    (r"A \Rightarrow B", "A ⇒ B"),
+    (r"A $\Rightarrow$ B", "A ⇒ B"),
+    (r"A $\leftarrow$ B", "A ← B"),
+    (r"`J1` $\rightarrow$ `J2` $ \rightarrow $ `R15`", "`J1` → `J2` → `R15`"),
+])
+def test_panah_latex_menjadi_unicode(mentah, hasil):
+    assert ubah_panah_latex(mentah) == hasil
+
+
+@pytest.mark.parametrize("teks", [
+    "Biaya $5 sampai $10 per koli.",
+    r"Berkas C:\toko\data dan \rightarrowtail tetap apa adanya.",
+    r"Rumus $x + y$ dan \top tidak diubah.",
+    "Panah → yang sudah Unicode.",
+    "",
+])
+def test_panah_latex_tidak_mengubah_teks_lain(teks):
+    assert ubah_panah_latex(teks) == teks
+
+
+def test_konversi_sitasi_sekaligus_mengubah_panah_latex():
+    sumber = [{"nomor": 1, "doc_id": "SOP-03", "judul": "SOP Rantai Dingin", "bab": "2. Suhu"}]
+    hasil = konversi_sitasi(r"DOCK_IN $\rightarrow$ R15 <b> [SOP-03, 2. Suhu]", sumber)
+    assert "DOCK_IN → R15 &lt;b&gt; " in hasil
+    assert "rightarrow" not in hasil and 'data-sumber="1"' in hasil

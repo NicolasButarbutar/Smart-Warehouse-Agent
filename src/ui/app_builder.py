@@ -21,6 +21,7 @@ from ui.formatters import (
     format_pesan_galat,
     format_status_sistem,
     konversi_sitasi,
+    ubah_panah_latex,
     label_mode,
     titik_status,
     validasi_input,
@@ -463,11 +464,12 @@ def chat_handler(
                 draf = str(ev.get("answer") or "")
 
         msgs = base_chat + [_bangun_pesan_jejak(langkah, "pending", catatan=catatan)]
+        tampil = ubah_panah_latex(draf)  # draf utuh diubah, jadi notasi yang terpotong antar-potongan ikut terganti
         if etype == "answer_checking":
-            msgs.append(gr.ChatMessage(role="assistant", content=f"_memeriksa sitasi…_\n\n{draf}"))
+            msgs.append(gr.ChatMessage(role="assistant", content=f"_memeriksa sitasi…_\n\n{tampil}"))
         elif draf:
             label = "_draf • sedang ditulis_\n\n" if etype == "answer_delta" else ""
-            msgs.append(gr.ChatMessage(role="assistant", content=f"{label}{draf}"))
+            msgs.append(gr.ChatMessage(role="assistant", content=f"{label}{tampil}"))
         yield (
             msgs,
             format_kartu_sumber([]),
