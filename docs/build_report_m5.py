@@ -251,10 +251,10 @@ def peran_dari_readme() -> list:
     teks = (ROOT / "README.md").read_text(encoding="utf-8")
     baris = [[c.strip() for c in b.strip().strip("|").split("|")]
              for b in teks.splitlines() if b.startswith("|")]
-    judul = next(b for b in baris if "Peran M5" in b)
-    kolom = judul.index("Peran M5")
-    peran = [(b[0], b[1], b[kolom]) for b in baris
-             if len(b) == len(judul) and re.fullmatch(r"\d{2}S\d{5}", b[1])]
+    judul = next(b for b in baris if "NIM" in b and "Peran M5" in b)
+    nama, nim, kolom = (judul.index(j) for j in ("Nama", "NIM", "Peran M5"))
+    peran = [(b[nama], b[nim], b[kolom]) for b in baris
+             if len(b) == len(judul) and re.fullmatch(r"\d{2}S\d{5}", b[nim])]
     return sorted(peran, key=lambda p: p[1])
 
 
