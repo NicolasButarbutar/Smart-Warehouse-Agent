@@ -53,7 +53,8 @@ GAMBAR = [  # (nama berkas, keterangan); nomor gambar mengikuti urutan ini
     ("startup", "Terminal saat app.py dijalankan"),
     ("g1-jejak", "G1: stok SKU-M003 dengan Jejak Berpikir terbuka (gemini-3.5-flash, tema gelap; "
                  "total 275 detik sebelum beralih ke flash-lite)"),
-    ("status-sistem", "Panel Status Sistem setelah cek_stok dipanggil (tema gelap)"),
+    ("status-sistem", "Panel Status Sistem setelah cek_stok dipanggil (tema gelap); versi sebelum perbaikan "
+                      "tampilan waktu lokal dan format ms"),
     ("g2-tooltip", "G2: tooltip pada sitasi [1]"),
     ("g2-sumber", "G2: panel Sumber Dokumen setelah sitasi [1] diklik"),
     ("g3-multiturn", "G3: frasa \"barang itu\" dipahami sebagai SKU-M003"),
@@ -73,7 +74,8 @@ LATENSI = [
 ]
 
 # Uji browser manual (17-18 Desember, sebagian dengan mode demo): (kode, skenario, hasil yang diharapkan, status).
-UJI_BROWSER = [(kode, skenario, harapan, "Lulus") for kode, skenario, harapan in (
+STATUS_KHUSUS = {"B13": "Lulus pada uji otomatis; di browser baru terlihat judul versi lama (Gambar 9)"}
+UJI_BROWSER = [(kode, skenario, harapan, STATUS_KHUSUS.get(kode, "Lulus")) for kode, skenario, harapan in (
     ("B1", "Membuka dashboard saat pemuatan", "Lencana Memuat… lalu Siap; masukan terkunci sampai siap"),
     ("B2", "Bertanya stok SKU-M003", "Alat cek_stok dipanggil; jawaban dan Jejak Berpikir tampil"),
     ("B3", "Mengarahkan kursor ke sitasi [n]", "Tooltip judul — bab tampil"),
