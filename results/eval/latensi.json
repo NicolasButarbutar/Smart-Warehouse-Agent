@@ -1,0 +1,684 @@
+{
+  "meta": {
+    "model": "gemini-3.5-flash-lite",
+    "dibuat": "2026-12-31T08:55:32.306099+00:00",
+    "jumlah_kueri": 14,
+    "status": "selesai",
+    "diperbarui": "2026-12-31T08:59:17.981134+00:00",
+    "tarif": {
+      "masuk": 0.3,
+      "keluar": 2.5,
+      "sumber": "https://ai.google.dev/gemini-api/docs/pricing (Standard, berbayar)",
+      "tanggal": "2026-12-31"
+    }
+  },
+  "ringkasan": {
+    "kueri_selesai": 14,
+    "kueri_galat": 0,
+    "kueri_kuota_habis": 0,
+    "end_to_end": {
+      "n": 14,
+      "rata2": 8585.92857142857,
+      "p50": 6976.5,
+      "p95": 18641.85,
+      "maks": 22445
+    },
+    "komponen": {
+      "llm": {
+        "n": 32,
+        "rata2": 3620.28125,
+        "p50": 3715.5,
+        "p95": 5685.749999999999,
+        "maks": 6485
+      },
+      "retrieval": {
+        "n": 8,
+        "rata2": 139.5,
+        "p50": 66.0,
+        "p95": 464.1000000000002,
+        "maks": 665
+      },
+      "mcp": {
+        "n": 13,
+        "rata2": 207.07692307692307,
+        "p50": 11.0,
+        "p95": 1039.4000000000008,
+        "maks": 2432
+      },
+      "mcp:buat_jadwal_shift": {
+        "n": 2,
+        "rata2": 31.0,
+        "p50": 31.0,
+        "p95": 41.8,
+        "maks": 43
+      },
+      "mcp:cek_stok": {
+        "n": 3,
+        "rata2": 47.666666666666664,
+        "p50": 27.0,
+        "p95": 102.6,
+        "maks": 111
+      },
+      "mcp:daftar_item_rak": {
+        "n": 1,
+        "rata2": 11.0,
+        "p50": 11.0,
+        "p95": 11.0,
+        "maks": 11
+      },
+      "mcp:hitung_rute": {
+        "n": 3,
+        "rata2": 815.0,
+        "p50": 8.0,
+        "p95": 2189.6,
+        "maks": 2432
+      },
+      "mcp:periksa_aturan_forklift": {
+        "n": 4,
+        "rata2": 7.75,
+        "p50": 9.5,
+        "p95": 11.7,
+        "maks": 12
+      }
+    },
+    "token_rata2": {
+      "masuk": 9842.142857142857,
+      "keluar": 404.85714285714283,
+      "berpikir": 0.0
+    },
+    "biaya_usd": {
+      "per_kueri_rata2": 0.003964785714285714,
+      "total": 0.055507,
+      "dihitung": true
+    }
+  },
+  "hasil": [
+    {
+      "id": "L01",
+      "kategori": "stok",
+      "pertanyaan": "Berapa stok SKU-M003 saat ini?",
+      "status": "selesai",
+      "stopped_reason": "final_answer",
+      "model": "gemini-3.5-flash-lite",
+      "durasi_total_ms": 10743,
+      "langkah": 1,
+      "alat": [
+        "cek_stok"
+      ],
+      "jawaban_panjang": 171,
+      "token_masuk": 7182,
+      "token_keluar": 101,
+      "token_berpikir": 0,
+      "komponen": [
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 6310,
+          "status": "ok"
+        },
+        {
+          "komponen": "mcp",
+          "nama": "cek_stok",
+          "durasi_ms": 111,
+          "status": "ok"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 3855,
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L02",
+      "kategori": "stok",
+      "pertanyaan": "Di rak mana SKU-E001 disimpan dan berapa stoknya?",
+      "status": "selesai",
+      "stopped_reason": "final_answer",
+      "model": "gemini-3.5-flash-lite",
+      "durasi_total_ms": 8202,
+      "langkah": 1,
+      "alat": [
+        "cek_stok"
+      ],
+      "jawaban_panjang": 104,
+      "token_masuk": 7156,
+      "token_keluar": 79,
+      "token_berpikir": 0,
+      "komponen": [
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 4555,
+          "status": "ok"
+        },
+        {
+          "komponen": "mcp",
+          "nama": "cek_stok",
+          "durasi_ms": 27,
+          "status": "ok"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 3598,
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L03",
+      "kategori": "stok",
+      "pertanyaan": "Barang apa saja yang tersimpan di rak R15?",
+      "status": "selesai",
+      "stopped_reason": "final_answer",
+      "model": "gemini-3.5-flash-lite",
+      "durasi_total_ms": 6778,
+      "langkah": 1,
+      "alat": [
+        "daftar_item_rak"
+      ],
+      "jawaban_panjang": 548,
+      "token_masuk": 7241,
+      "token_keluar": 259,
+      "token_berpikir": 0,
+      "komponen": [
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 2414,
+          "status": "ok"
+        },
+        {
+          "komponen": "mcp",
+          "nama": "daftar_item_rak",
+          "durasi_ms": 11,
+          "status": "ok"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 4350,
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L04",
+      "kategori": "rute",
+      "pertanyaan": "Berikan rute terpendek dari DOCK_IN ke R15.",
+      "status": "selesai",
+      "stopped_reason": "final_answer",
+      "model": "gemini-3.5-flash-lite",
+      "durasi_total_ms": 6894,
+      "langkah": 1,
+      "alat": [
+        "hitung_rute"
+      ],
+      "jawaban_panjang": 233,
+      "token_masuk": 7176,
+      "token_keluar": 157,
+      "token_berpikir": 0,
+      "komponen": [
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 3202,
+          "status": "ok"
+        },
+        {
+          "komponen": "mcp",
+          "nama": "hitung_rute",
+          "durasi_ms": 2432,
+          "status": "ok"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 1256,
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L05",
+      "kategori": "rute",
+      "pertanyaan": "Berapa jarak terpendek dari STAGING ke R05?",
+      "status": "selesai",
+      "stopped_reason": "final_answer",
+      "model": "gemini-3.5-flash-lite",
+      "durasi_total_ms": 7793,
+      "langkah": 1,
+      "alat": [
+        "hitung_rute"
+      ],
+      "jawaban_panjang": 128,
+      "token_masuk": 7144,
+      "token_keluar": 100,
+      "token_berpikir": 0,
+      "komponen": [
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 4526,
+          "status": "ok"
+        },
+        {
+          "komponen": "mcp",
+          "nama": "hitung_rute",
+          "durasi_ms": 5,
+          "status": "ok"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 3259,
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L06",
+      "kategori": "rute",
+      "pertanyaan": "Rute tercepat dari DOCK_IN ke R10 lewat titik mana saja?",
+      "status": "selesai",
+      "stopped_reason": "final_answer",
+      "model": "gemini-3.5-flash-lite",
+      "durasi_total_ms": 2683,
+      "langkah": 1,
+      "alat": [
+        "hitung_rute"
+      ],
+      "jawaban_panjang": 170,
+      "token_masuk": 7154,
+      "token_keluar": 129,
+      "token_berpikir": 0,
+      "komponen": [
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 1214,
+          "status": "ok"
+        },
+        {
+          "komponen": "mcp",
+          "nama": "hitung_rute",
+          "durasi_ms": 8,
+          "status": "ok"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 1458,
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L07",
+      "kategori": "sop",
+      "pertanyaan": "Apa aturan suhu untuk penyimpanan barang rantai dingin?",
+      "status": "selesai",
+      "stopped_reason": "final_answer",
+      "model": "gemini-3.5-flash-lite",
+      "durasi_total_ms": 9314,
+      "langkah": 1,
+      "alat": [
+        "cari_dokumen"
+      ],
+      "jawaban_panjang": 1202,
+      "token_masuk": 7997,
+      "token_keluar": 434,
+      "token_berpikir": 0,
+      "komponen": [
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 3636,
+          "status": "ok"
+        },
+        {
+          "komponen": "retrieval",
+          "nama": "cari_dokumen",
+          "durasi_ms": 665,
+          "status": "ok"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 5008,
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L08",
+      "kategori": "sop",
+      "pertanyaan": "Bagaimana prosedur penanganan barang rusak saat penerimaan?",
+      "status": "selesai",
+      "stopped_reason": "final_answer",
+      "model": "gemini-3.5-flash-lite",
+      "durasi_total_ms": 6662,
+      "langkah": 1,
+      "alat": [
+        "cari_dokumen"
+      ],
+      "jawaban_panjang": 612,
+      "token_masuk": 7997,
+      "token_keluar": 227,
+      "token_berpikir": 0,
+      "komponen": [
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 2772,
+          "status": "ok"
+        },
+        {
+          "komponen": "retrieval",
+          "nama": "cari_dokumen",
+          "durasi_ms": 91,
+          "status": "ok"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 3795,
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L09",
+      "kategori": "sop",
+      "pertanyaan": "Apa syarat keselamatan mengoperasikan forklift di gudang?",
+      "status": "selesai",
+      "stopped_reason": "final_answer",
+      "model": "gemini-3.5-flash-lite",
+      "durasi_total_ms": 6120,
+      "langkah": 1,
+      "alat": [
+        "cari_dokumen"
+      ],
+      "jawaban_panjang": 1417,
+      "token_masuk": 7994,
+      "token_keluar": 463,
+      "token_berpikir": 0,
+      "komponen": [
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 979,
+          "status": "ok"
+        },
+        {
+          "komponen": "retrieval",
+          "nama": "cari_dokumen",
+          "durasi_ms": 87,
+          "status": "ok"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 5050,
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L10",
+      "kategori": "jadwal",
+      "pertanyaan": "Apakah jadwal shift saat ini sudah patuh terhadap aturan operator forklift?",
+      "status": "selesai",
+      "stopped_reason": "final_answer",
+      "model": "gemini-3.5-flash-lite",
+      "durasi_total_ms": 16594,
+      "langkah": 4,
+      "alat": [
+        "cari_dokumen",
+        "buat_jadwal_shift",
+        "periksa_aturan_forklift"
+      ],
+      "jawaban_panjang": 447,
+      "token_masuk": 21876,
+      "token_keluar": 737,
+      "token_berpikir": 0,
+      "komponen": [
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 3241,
+          "status": "ok"
+        },
+        {
+          "komponen": "retrieval",
+          "nama": "cari_dokumen",
+          "durasi_ms": 66,
+          "status": "ok"
+        },
+        {
+          "komponen": "mcp",
+          "nama": "buat_jadwal_shift",
+          "durasi_ms": 43,
+          "status": "ok"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 4185,
+          "status": "ok"
+        },
+        {
+          "komponen": "retrieval",
+          "nama": "cari_dokumen",
+          "durasi_ms": 41,
+          "status": "ok"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 6485,
+          "status": "ok"
+        },
+        {
+          "komponen": "mcp",
+          "nama": "periksa_aturan_forklift",
+          "durasi_ms": 12,
+          "status": "ok"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 2513,
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L11",
+      "kategori": "campuran",
+      "pertanyaan": "Susu UHT SKU-M003 baru dicek. Berapa stoknya dan bagaimana aturan penyimpanannya?",
+      "status": "selesai",
+      "stopped_reason": "final_answer",
+      "model": "gemini-3.5-flash-lite",
+      "durasi_total_ms": 7059,
+      "langkah": 2,
+      "alat": [
+        "cek_stok",
+        "cari_dokumen"
+      ],
+      "jawaban_panjang": 639,
+      "token_masuk": 8206,
+      "token_keluar": 292,
+      "token_berpikir": 0,
+      "komponen": [
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 4271,
+          "status": "ok"
+        },
+        {
+          "komponen": "mcp",
+          "nama": "cek_stok",
+          "durasi_ms": 5,
+          "status": "ok"
+        },
+        {
+          "komponen": "retrieval",
+          "nama": "cari_dokumen",
+          "durasi_ms": 47,
+          "status": "ok"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 2731,
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L12",
+      "kategori": "campuran",
+      "pertanyaan": "Buatkan jadwal shift 5 hari dengan 2 staf per shift, lalu periksa apakah sudah patuh kebijakan perusahaan.",
+      "status": "selesai",
+      "stopped_reason": "final_answer",
+      "model": "gemini-3.5-flash-lite",
+      "durasi_total_ms": 22445,
+      "langkah": 5,
+      "alat": [
+        "cari_dokumen",
+        "buat_jadwal_shift",
+        "periksa_aturan_forklift"
+      ],
+      "jawaban_panjang": 1735,
+      "token_masuk": 29103,
+      "token_keluar": 2588,
+      "token_berpikir": 0,
+      "komponen": [
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 2906,
+          "status": "ok"
+        },
+        {
+          "komponen": "retrieval",
+          "nama": "cari_dokumen",
+          "durasi_ms": 53,
+          "status": "ok"
+        },
+        {
+          "komponen": "mcp",
+          "nama": "buat_jadwal_shift",
+          "durasi_ms": 19,
+          "status": "ok"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 4987,
+          "status": "ok"
+        },
+        {
+          "komponen": "mcp",
+          "nama": "periksa_aturan_forklift",
+          "durasi_ms": 10,
+          "status": "galat"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 5175,
+          "status": "ok"
+        },
+        {
+          "komponen": "mcp",
+          "nama": "periksa_aturan_forklift",
+          "durasi_ms": 9,
+          "status": "galat"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 4423,
+          "status": "ok"
+        },
+        {
+          "komponen": "mcp",
+          "nama": "periksa_aturan_forklift",
+          "durasi_ms": 0,
+          "status": "galat"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 4851,
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L13",
+      "kategori": "ood",
+      "pertanyaan": "Berapa besaran tunjangan hari raya (THR) karyawan gudang?",
+      "status": "selesai",
+      "stopped_reason": "final_answer",
+      "model": "gemini-3.5-flash-lite",
+      "durasi_total_ms": 4400,
+      "langkah": 1,
+      "alat": [
+        "cari_dokumen"
+      ],
+      "jawaban_panjang": 110,
+      "token_masuk": 8060,
+      "token_keluar": 83,
+      "token_berpikir": 0,
+      "komponen": [
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 738,
+          "status": "ok"
+        },
+        {
+          "komponen": "retrieval",
+          "nama": "cari_dokumen",
+          "durasi_ms": 66,
+          "status": "ok"
+        },
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 3593,
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L14",
+      "kategori": "ood",
+      "pertanyaan": "Bagaimana prakiraan cuaca di Jakarta besok?",
+      "status": "selesai",
+      "stopped_reason": "final_answer",
+      "model": "gemini-3.5-flash-lite",
+      "durasi_total_ms": 4516,
+      "langkah": 0,
+      "alat": [],
+      "jawaban_panjang": 110,
+      "token_masuk": 3504,
+      "token_keluar": 19,
+      "token_berpikir": 0,
+      "komponen": [
+        {
+          "komponen": "llm",
+          "nama": "gemini-3.5-flash-lite",
+          "durasi_ms": 4513,
+          "status": "ok"
+        }
+      ]
+    }
+  ]
+}
