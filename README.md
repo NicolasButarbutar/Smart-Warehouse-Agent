@@ -489,7 +489,7 @@ Parameter decoding yang dikirim ke Gemini: `temperature` tetap `0.0` supaya jawa
 uv run pytest tests/ -q
 ```
 
-Saat ini terdapat **564 tes** yang mencakup validasi data, algoritma rute/penjadwalan, basis pengetahuan, server MCP, inti agen ReAct, runtime, pemformatan UI, antarmuka Gradio, parameter decoding, dan pertahanan prompt injection. Seluruh tes berjalan tanpa memanggil Gemini asli dan tanpa mengunduh model: tes memakai `FakeLLM` dan `HashingEmbedder`.
+Saat ini terdapat **619 tes** yang mencakup validasi data, algoritma rute/penjadwalan, basis pengetahuan, server MCP, inti agen ReAct, runtime, pemformatan UI, antarmuka Gradio, parameter decoding, pertahanan prompt injection, log terstruktur, dan perhitungan latensi. Seluruh tes berjalan tanpa memanggil Gemini asli dan tanpa mengunduh model: tes memakai `FakeLLM` dan `HashingEmbedder`.
 
 ### Basis Pengetahuan dan Pencarian Semantik (M3)
 
@@ -563,7 +563,8 @@ uv run pytest tests -q --cov=src --durations=15
 uv run coverage report > results/eval/coverage.txt
 ```
 
-- Setiap tes dibatasi 60 detik (`pytest-timeout`, di `pyproject.toml`); tes yang menggantung gagal dengan jejak tumpukan semua thread, bukan menahan seluruh rangkaian. Waktu yang hilang di luar tes (impor atau penutupan proses) tidak terjangkau batas ini; bila `pytest` terasa macet di laptop RAM kecil, tutup aplikasi lain dan jalankan sebagian berkas.
+- Cakupan total `src/` saat ini **86%** (rincian per modul di `results/eval/coverage.txt`; modul Milestone 1-3 ikut dihitung).
+- Setiap tes dibatasi 60 detik (`pytest-timeout`, di `pyproject.toml`); tes yang menggantung gagal dengan jejak tumpukan semua thread, bukan menahan seluruh rangkaian. Batas ini tidak menolong bila komputer tertidur: pada laptop yang masuk **Modern Standby** (layar mati atau penutup ditutup) semua proses ditangguhkan, sehingga `pytest` tampak macet berpuluh menit padahal CPU nol dan durasi yang dilaporkannya hanya hitungan detik. Pada mesin pengembang, log Windows (`Get-WinEvent -LogName System`, peristiwa Kernel-Power 506 dan 507) menunjukkan standby berulang di rentang waktu tes yang "macet". Jaga komputer tetap menyala selama tes panjang (Pengaturan Daya, "Tidur: Tidak pernah" saat tersambung listrik).
 - Modul Milestone 1-3 (`warehouse_search.py`, `solver.py`, `data_loader.py`, `kb_pipeline.py`, `src/kb/`) tidak diubah dan dikecualikan dari lint lewat `pyproject.toml`. Bila disertakan, ada 14 temuan: 7 impor tak terpakai (F401), 5 urutan impor (I001), 1 `lambda` yang ditugaskan (E731), dan 1 baris terlalu panjang (E501).
 - `src/agent_core.py` dikecualikan dari E501 karena prompt sistemnya berupa paragraf panjang dalam satu string.
 - Server MCP yang berjalan sebagai proses anak (lewat stdio) tidak terhitung dalam cakupan; modul `mcp_server.py` terukur lewat tes yang memanggilnya langsung.
