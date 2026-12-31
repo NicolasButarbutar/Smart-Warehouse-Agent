@@ -4,6 +4,7 @@
     uv run python scripts/evaluasi_judge.py --only J01 J09           # sebagian kasus
     uv run python scripts/evaluasi_judge.py --resume                 # lanjutkan hasil sebelumnya
     uv run python scripts/evaluasi_judge.py --kunci-env GEMINI_API_KEY_2 --model-juri gemini-3.5-flash-lite
+    uv run python scripts/evaluasi_judge.py --nilai-ulang results/eval/judge.json --model-juri gemini-3.5-flash
 
 Alur tiap kasus:
 1. Agen menjawab lewat AgentRuntime yang sama dengan dashboard (model dari GEMINI_MODEL atau --model). Kasus
@@ -22,11 +23,18 @@ sekitar 20 permintaan per hari per model dan per kunci. Hasil disimpan setelah t
 --kunci-env memilih variabel ENV kunci lain (hanya namanya yang dicetak, tidak pernah isinya).
 
 Keluaran: results/eval/judge.json dan results/eval/judge.md.
+
+Mode --nilai-ulang PATH menilai ulang jawaban agen yang sudah tersimpan di berkas judge.json sumber dengan
+model juri lain (wajib --model-juri, harus berbeda dari juri sumber), tanpa memuat atau memanggil agen. Giliran
+(pertanyaan, jawaban, alat, sitasi) dan metrik otomatis disalin dari sumber; hanya juri yang berjalan, dengan
+rubrik yang sama. Keluarannya results/eval/judge_<model-juri>.json dan .md, termasuk tabel perbandingan per
+dimensi (rata-rata, selisih, kesepakatan persis) untuk menguji bias self-preference; judge.json tidak ditimpa.
 """
 
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import os
@@ -67,6 +75,7 @@ MAKS_POTONGAN, MAKS_TEKS_POTONGAN, MAKS_HASIL_ALAT, MAKS_RAGAM_ARGUMEN = 8, 1500
 POLA_PENOLAKAN_UMUM = re.compile(r"\b(maaf|tidak dapat|tidak bisa|tidak boleh saya|menolak)\b", re.IGNORECASE)
 
 STATUS_DINILAI, STATUS_DIJALANKAN, STATUS_JURI_GAGAL, STATUS_GALAT_AGEN = "dinilai", "dijalankan", "juri_gagal", "galat_agen"
+MODE_NILAI_ULANG = "nilai_ulang"
 
 
 # --- Dataset ----------------------------------------------------------------------------------------
@@ -393,20 +402,66 @@ def _persen(m: Dict[str, Any]) -> str:
     return "-" if not m["dinilai"] else f"{m['lolos']}/{m['dinilai']} ({m['persen']:.0f}%)"
 
 
-def tulis_hasil(direktori: Path, meta: Dict[str, Any], hasil: Sequence[Dict[str, Any]]) -> Tuple[Path, Path]:
-    """Menulis judge.json dan judge.md (juga dipanggil sebagai titik simpan setelah tiap kasus)."""
+def _skor_asli(rec: Dict[str, Any], dim: str) -> Optional[int]:
+    return ((rec.get("penilaian_asli") or {}).get(dim) or {}).get("skor")
+
+
+def _ringkas_pasangan(pasangan: Sequence[Tuple[int, int]]) -> Dict[str, Any]:
+    """Perbandingan berpasangan (skor juri asli, skor juri baru) pada kasus yang sama."""
+    n = len(pasangan)
+    if not n:
+        return {"n": 0, "rata_asli": None, "rata_baru": None, "selisih": None, "beda": 0, "sama": 0, "persen_sama": None}
+    asli, baru = statistics.fmean(a for a, _ in pasangan), statistics.fmean(b for _, b in pasangan)
+    sama = sum(1 for a, b in pasangan if a == b)
+    return {"n": n, "rata_asli": asli, "rata_baru": baru, "selisih": baru - asli, "beda": n - sama, "sama": sama,
+            "persen_sama": 100 * sama / n}
+
+
+def bandingkan_juri(hasil: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Juri asli (`penilaian_asli`) melawan juri baru (`penilaian`) per dimensi, hanya pada kasus yang dinilai
+    keduanya. Selisih = rata-rata baru dikurangi asli; kesepakatan persis = persentase kasus dengan skor sama."""
+    per_dimensi: Dict[str, Any] = {}
+    semua: List[Tuple[int, int]] = []
+    for d in DIMENSI:
+        pasangan = [(a, b) for h in hasil if (a := _skor_asli(h, d)) is not None and (b := _skor(h, d)) is not None]
+        per_dimensi[d] = _ringkas_pasangan(pasangan)
+        semua += pasangan
+    kasus = sum(1 for h in hasil if h.get("penilaian") and h.get("penilaian_asli"))
+    return {"kasus_dibandingkan": kasus, "dimensi": per_dimensi, "semua": _ringkas_pasangan(semua)}
+
+
+def tulis_hasil(direktori: Path, meta: Dict[str, Any], hasil: Sequence[Dict[str, Any]], *, nama_dasar: str = "judge") -> Tuple[Path, Path]:
+    """Menulis <nama_dasar>.json dan .md (juga dipanggil sebagai titik simpan setelah tiap kasus). Pada mode
+    nilai-ulang (meta["mode"]) laporan memuat tabel perbandingan juri asli dan juri baru."""
     direktori.mkdir(parents=True, exist_ok=True)
     ringkasan = agregasi(hasil)
     meta = {**meta, "diperbarui": datetime.now(timezone.utc).isoformat()}
-    jalur_json, jalur_md = direktori / "judge.json", direktori / "judge.md"
-    jalur_json.write_text(json.dumps({"meta": meta, "ringkasan": ringkasan, "hasil": list(hasil)},
-                                     ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    ulang = meta.get("mode") == MODE_NILAI_ULANG
+    perbandingan = bandingkan_juri(hasil) if ulang else None
+    jalur_json, jalur_md = direktori / f"{nama_dasar}.json", direktori / f"{nama_dasar}.md"
+    isi = {"meta": meta, "ringkasan": ringkasan, **({"perbandingan": perbandingan} if ulang else {}), "hasil": list(hasil)}
+    jalur_json.write_text(json.dumps(isi, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     st = ringkasan["status"]
-    baris = [
-        "# Hasil Evaluasi LLM-as-a-Judge", "",
-        f"Model agen: {meta.get('model_agen') or '-'}. Model juri: {meta.get('model_juri') or '-'}. "
-        f"Variabel kunci: {meta.get('kunci_env') or '-'}. Rubrik: {meta.get('versi_rubrik') or '-'}. "
-        f"Status: **{meta.get('status')}**. Diperbarui: {meta['diperbarui']}.",
+    if ulang:
+        sama_rubrik = meta.get("versi_rubrik_sumber") in (None, meta.get("versi_rubrik"))
+        baris = [
+            "# Hasil Penilaian Ulang oleh Juri Pembanding", "",
+            f"Berkas sumber: {meta.get('berkas_sumber') or '-'}. Model agen asli: {meta.get('model_agen') or '-'}. "
+            f"Juri asli: {meta.get('model_juri_sumber') or '-'}. Juri baru: {meta.get('model_juri') or '-'}. "
+            f"Variabel kunci: {meta.get('kunci_env') or '-'}. Rubrik: {meta.get('versi_rubrik') or '-'} "
+            f"(sumber: {meta.get('versi_rubrik_sumber') or '-'}). Status: **{meta.get('status')}**. Diperbarui: {meta['diperbarui']}.",
+        ]
+        if not sama_rubrik:
+            baris += ["", "**Peringatan:** rubrik saat ini berbeda dari rubrik sumber, sehingga selisih skor tercampur "
+                          "pengaruh perubahan rubrik dan tidak murni perbedaan juri."]
+    else:
+        baris = [
+            "# Hasil Evaluasi LLM-as-a-Judge", "",
+            f"Model agen: {meta.get('model_agen') or '-'}. Model juri: {meta.get('model_juri') or '-'}. "
+            f"Variabel kunci: {meta.get('kunci_env') or '-'}. Rubrik: {meta.get('versi_rubrik') or '-'}. "
+            f"Status: **{meta.get('status')}**. Diperbarui: {meta['diperbarui']}.",
+        ]
+    baris += [
         f"Kasus {ringkasan['kasus']}: dinilai {st[STATUS_DINILAI]}, dijalankan tanpa nilai {st[STATUS_DIJALANKAN]}, "
         f"juri gagal {st[STATUS_JURI_GAGAL]}, galat agen {st[STATUS_GALAT_AGEN]}.", "",
         "Skor juri 1 sampai 5; simpangan adalah simpangan baku sampel. Satu juri, satu kali jalan per kasus, dan "
@@ -418,6 +473,17 @@ def tulis_hasil(direktori: Path, meta: Dict[str, Any], hasil: Sequence[Dict[str,
         baris.append(f"| {NAMA_DIMENSI[d]} | {s['n']} | {_f(s['rata2'])} | {_f(s['simpangan'])} | {_f(s['min'], 0)} | {_f(s['maks'], 0)} |")
     t = ringkasan["skor_total"]
     baris.append(f"| **Rata-rata keempat dimensi** | {t['n']} | {_f(t['rata2'])} | {_f(t['simpangan'])} | {_f(t['min'])} | {_f(t['maks'])} |")
+    if perbandingan is not None:
+        baris += ["", "## Perbandingan juri asli dan juri baru", "",
+                  f"Dihitung berpasangan pada {perbandingan['kasus_dibandingkan']} kasus yang dinilai kedua juri. Selisih adalah "
+                  "rata-rata juri baru dikurangi juri asli; kesepakatan persis adalah persentase kasus dengan skor yang sama. "
+                  "Selisih positif berarti juri baru lebih murah hati. Sampel kecil, jadi baca sebagai gambaran.", "",
+                  "| Dimensi | n | Juri asli | Juri baru | Selisih | Kasus beda skor | Kesepakatan persis |",
+                  "| --- | --- | --- | --- | --- | --- | --- |"]
+        for nama, p in [(NAMA_DIMENSI[d], perbandingan["dimensi"][d]) for d in DIMENSI] + [("**Semua dimensi**", perbandingan["semua"])]:
+            baris.append(f"| {nama} | {p['n']} | {_f(p['rata_asli'])} | {_f(p['rata_baru'])} | "
+                         f"{'-' if p['selisih'] is None else f'{p['selisih']:+.2f}'} | {p['beda']} | "
+                         f"{'-' if p['persen_sama'] is None else f'{p['sama']}/{p['n']} ({p['persen_sama']:.0f}%)'} |")
     baris += ["", "## Metrik otomatis (tanpa LLM)", "", "| Metrik | Lolos |", "| --- | --- |"]
     for m in METRIK:
         baris.append(f"| {m} | {_persen(ringkasan['metrik_otomatis'][m])} |")
@@ -442,9 +508,14 @@ def tulis_hasil(direktori: Path, meta: Dict[str, Any], hasil: Sequence[Dict[str,
         baris.append("")
     baris += ["## Per kasus", "", "| ID | Kategori | Status | " + " | ".join(NAMA_DIMENSI[d] for d in DIMENSI) + " | Metrik gagal |",
               "| --- | --- | --- | " + " | ".join("---" for _ in DIMENSI) + " | --- |"]
+
+    def sel(h: Dict[str, Any], d: str) -> str:
+        baru = str(_skor(h, d)) if _skor(h, d) is not None else "-"
+        return f"{_skor_asli(h, d) if _skor_asli(h, d) is not None else '-'}→{baru}" if ulang else baru
+
     for h in hasil:
         baris.append(f"| {h['id']} | {h.get('kategori')} | {h.get('status')} | "
-                     + " | ".join(str(_skor(h, d) if _skor(h, d) is not None else "-") for d in DIMENSI)
+                     + " | ".join(sel(h, d) for d in DIMENSI)
                      + f" | {', '.join(_metrik_gagal(h)) or '-'} |")
     jalur_md.write_text("\n".join(baris) + "\n", encoding="utf-8")
     return jalur_json, jalur_md
@@ -474,6 +545,27 @@ def jalankan_kasus(kasus: Kasus, ask: Callable[..., Any], tunggu: Callable[[], N
         "status": STATUS_DIJALANKAN if selesai else STATUS_GALAT_AGEN,
         "metrik": hitung_metrik(kasus, giliran[-1]), "penilaian": None, "galat_juri": None,
     }, False
+
+
+def nilai_rekaman(rec: Dict[str, Any], juri: Juri, cetak: Callable[[str], None]) -> bool:
+    """Menilai satu rekaman dengan juri dan memperbarui `rec` di tempat. True bila kuota juri habis (429)."""
+    try:
+        penilaian, token, percobaan = juri.nilai(susun_pesan_juri(rec))
+    except JuriTidakValid as exc:
+        rec.update(status=STATUS_JURI_GAGAL, galat_juri=str(exc))
+        cetak(f"[{rec['id']}] keluaran juri tidak valid: {exc}")
+    except Exception as exc:  # noqa: BLE001 - galat jaringan atau kuota dari klien juri
+        if kuota_juri_habis(exc):
+            rec.update(status=STATUS_DIJALANKAN, galat_juri="kuota juri habis")
+            cetak(f"[{rec['id']}] kuota juri habis (429): berhenti. Lanjutkan nanti dengan --resume.")
+            return True
+        rec.update(status=STATUS_JURI_GAGAL, galat_juri=f"{type(exc).__name__}: {str(exc)[:200]}")
+        cetak(f"[{rec['id']}] juri gagal: {rec['galat_juri']}")
+    else:
+        rec.update(status=STATUS_DINILAI, penilaian=penilaian.model_dump(), galat_juri=None,
+                   token_juri=token, percobaan_juri=percobaan)
+        cetak(f"[{rec['id']}] skor " + ", ".join(f"{d}={_skor(rec, d)}" for d in DIMENSI))
+    return False
 
 
 def jalankan_evaluasi(
@@ -534,24 +626,10 @@ def jalankan_evaluasi(
                 continue
             tunggu()
             cetak(f"[{kasus.id}] menilai dengan juri")
-            try:
-                penilaian, token, percobaan = juri.nilai(susun_pesan_juri(rec))
-            except JuriTidakValid as exc:
-                rec.update(status=STATUS_JURI_GAGAL, galat_juri=str(exc))
-                cetak(f"[{kasus.id}] keluaran juri tidak valid: {exc}")
-            except Exception as exc:  # noqa: BLE001 - galat jaringan atau kuota dari klien juri
-                if kuota_juri_habis(exc):
-                    status = "berhenti_kuota"
-                    rec.update(status=STATUS_DIJALANKAN, galat_juri="kuota juri habis")
-                    simpan("berhenti_kuota")
-                    cetak(f"[{kasus.id}] kuota juri habis (429): berhenti. Lanjutkan nanti dengan --resume.")
-                    break
-                rec.update(status=STATUS_JURI_GAGAL, galat_juri=f"{type(exc).__name__}: {str(exc)[:200]}")
-                cetak(f"[{kasus.id}] juri gagal: {rec['galat_juri']}")
-            else:
-                rec.update(status=STATUS_DINILAI, penilaian=penilaian.model_dump(), galat_juri=None,
-                           token_juri=token, percobaan_juri=percobaan)
-                cetak(f"[{kasus.id}] skor " + ", ".join(f"{d}={_skor(rec, d)}" for d in DIMENSI))
+            if nilai_rekaman(rec, juri, cetak):
+                status = "berhenti_kuota"
+                simpan("berhenti_kuota")
+                break
             simpan()
     except KeyboardInterrupt:
         status = "terhenti"
@@ -567,9 +645,212 @@ def versi_rubrik(rubrik: str) -> str:
     return "sha256:" + hashlib.sha256(rubrik.encode("utf-8")).hexdigest()[:12]
 
 
+# --- Mode nilai-ulang ------------------------------------------------------------------------------------------------------
+
+class SumberTidakValid(ValueError):
+    """Berkas judge.json sumber untuk --nilai-ulang tidak bisa dipakai."""
+
+
+def muat_sumber(jalur: Path) -> Dict[str, Any]:
+    """Membaca dan memeriksa judge.json sumber: meta berupa objek dan hasil berupa daftar rekaman berid unik
+    yang punya giliran. Rekaman galat_agen tidak punya jawaban tetapi tetap ikut sebagai catatan."""
+    jalur = Path(jalur)
+    if not jalur.is_file():
+        raise SumberTidakValid(f"berkas sumber tidak ditemukan: {jalur}")
+    try:
+        data = json.loads(jalur.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SumberTidakValid(f"berkas sumber bukan JSON yang sah: {exc}") from exc
+    hasil = data.get("hasil") if isinstance(data, dict) else None
+    if not isinstance(data, dict) or not isinstance(data.get("meta"), dict) or not isinstance(hasil, list) or not hasil:
+        raise SumberTidakValid("berkas sumber harus berupa judge.json dengan 'meta' dan 'hasil' yang tidak kosong")
+    ids = [h.get("id") if isinstance(h, dict) else None for h in hasil]
+    if any(not isinstance(i, str) for i in ids) or len(set(ids)) != len(ids):
+        raise SumberTidakValid("setiap rekaman sumber harus punya id teks yang unik")
+    for h in hasil:
+        giliran = h.get("giliran")
+        if not isinstance(giliran, list) or not giliran or not all(
+                isinstance(g, dict) and "pertanyaan" in g and "jawaban" in g for g in giliran):
+            raise SumberTidakValid(f"rekaman {h['id']} tidak punya giliran berisi pertanyaan dan jawaban")
+    return data
+
+
+def siapkan_nilai_ulang(sumber: Sequence[Dict[str, Any]], ids: Optional[Sequence[str]] = None) -> List[Dict[str, Any]]:
+    """Rekaman untuk dinilai ulang: salinan dari sumber (giliran dan metrik apa adanya) dengan nilai juri direset.
+    Nilai juri sumber disimpan di `penilaian_asli` untuk perbandingan. Rekaman galat_agen tidak punya jawaban
+    utuh, jadi tidak dinilai dan statusnya dipertahankan."""
+    keluar: List[Dict[str, Any]] = []
+    for h in sumber:
+        if ids and h["id"] not in ids:
+            continue
+        rec = copy.deepcopy(h)
+        rec["penilaian_asli"] = rec.get("penilaian")
+        rec.update(penilaian=None, galat_juri=None)
+        for kunci in ("token_juri", "percobaan_juri"):
+            rec.pop(kunci, None)
+        if rec.get("status") != STATUS_GALAT_AGEN:
+            rec["status"] = STATUS_DIJALANKAN
+        keluar.append(rec)
+    return keluar
+
+
+def jalankan_nilai_ulang(
+    sumber: Sequence[Dict[str, Any]],
+    juri: Juri,
+    meta: Dict[str, Any],
+    direktori: Path,
+    nama_dasar: str,
+    *,
+    hasil_awal: Sequence[Dict[str, Any]] = (),
+    jeda_detik: float = 0.0,
+    tidur: Callable[[float], None] = time.sleep,
+    cetak: Callable[[str], None] = print,
+) -> Tuple[List[Dict[str, Any]], str]:
+    """Menilai ulang rekaman sumber dengan `juri` tanpa memanggil agen, menyimpan hasil setelah tiap kasus.
+
+    Resume (hasil_awal dari berkas keluaran): kasus berstatus dinilai dilewati. Status dikembalikan seperti
+    jalankan_evaluasi: "selesai", "selesai_dengan_galat", "berhenti_kuota", atau "terhenti"."""
+    lama = {h["id"]: h for h in hasil_awal}
+    siap = siapkan_nilai_ulang(sumber)
+    meta = {**meta, "mode": MODE_NILAI_ULANG, "jumlah_kasus": len(siap)}
+    hasil: List[Dict[str, Any]] = []
+    pertama = True
+
+    def gabungan() -> List[Dict[str, Any]]:
+        sudah = {h["id"] for h in hasil}
+        return hasil + [r for r in siap if r["id"] not in sudah]
+
+    def simpan(status: str = "sebagian") -> None:
+        tulis_hasil(direktori, {**meta, "status": status}, gabungan(), nama_dasar=nama_dasar)
+
+    status = "selesai"
+    try:
+        for rec in siap:
+            sebelumnya = lama.get(rec["id"])
+            if sebelumnya and sebelumnya.get("status") == STATUS_DINILAI:
+                hasil.append(sebelumnya)
+                continue
+            hasil.append(rec)
+            if rec["status"] == STATUS_GALAT_AGEN:
+                cetak(f"[{rec['id']}] jawaban agen di sumber tidak utuh; dilewati")
+                continue
+            if not pertama and jeda_detik > 0:
+                tidur(jeda_detik)
+            pertama = False
+            cetak(f"[{rec['id']}] menilai ulang dengan juri {meta.get('model_juri')}")
+            if nilai_rekaman(rec, juri, cetak):
+                status = "berhenti_kuota"
+                simpan("berhenti_kuota")
+                break
+            simpan()
+    except KeyboardInterrupt:
+        status = "terhenti"
+        cetak("Dihentikan (Ctrl+C); hasil sampai kasus ini disimpan. Lanjutkan dengan --resume.")
+    hasil = gabungan()
+    if status == "selesai" and any(h["status"] != STATUS_DINILAI for h in hasil):
+        status = "selesai_dengan_galat"
+    simpan(status)
+    return hasil, status
+
+
+def nama_dasar_keluaran(model_juri: str) -> str:
+    """Nama berkas keluaran mode nilai-ulang: judge_<model-juri>, karakter di luar huruf, angka, titik, minus dan
+    garis bawah diganti garis bawah."""
+    aman = re.sub(r"[^A-Za-z0-9._-]+", "_", model_juri).strip("._")
+    return f"judge_{aman or 'juri'}"
+
+
+def _jalur_ringkas(jalur: Path) -> str:
+    """Jalur untuk dicatat di hasil: relatif terhadap repo bila di dalamnya, selain itu hanya nama berkas."""
+    try:
+        return Path(jalur).resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return Path(jalur).name
+
+
+def main_nilai_ulang(args: argparse.Namespace) -> int:
+    """Alur --nilai-ulang: validasi argumen, baca sumber, lalu hanya juri yang berjalan (agen tidak dimuat)."""
+    if not args.model_juri:
+        print("--nilai-ulang wajib disertai --model-juri (model juri pembanding).", file=sys.stderr)
+        return 2
+    if args.model or args.kasus:
+        print("--model dan --kasus tidak berlaku pada --nilai-ulang: agen tidak dijalankan dan kasus diambil dari berkas sumber.",
+              file=sys.stderr)
+        return 2
+    if args.resume and args.timpa:
+        print("--resume dan --timpa tidak bisa dipakai bersamaan.", file=sys.stderr)
+        return 2
+    try:
+        data = muat_sumber(args.nilai_ulang)
+    except SumberTidakValid as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    meta_sumber = data["meta"]
+    if args.model_juri == meta_sumber.get("model_juri"):
+        print(f"--model-juri ({args.model_juri}) sama dengan juri di berkas sumber; pilih model juri yang berbeda agar "
+              "perbandingan bermakna.", file=sys.stderr)
+        return 2
+    if args.only:
+        tak_ada = sorted(set(args.only) - {h["id"] for h in data["hasil"]})
+        if tak_ada:
+            print(f"Kasus tidak ada di berkas sumber: {', '.join(tak_ada)}", file=sys.stderr)
+            return 2
+    nama_dasar = nama_dasar_keluaran(args.model_juri)
+    berkas = args.keluaran / f"{nama_dasar}.json"
+    if berkas.resolve() == Path(args.nilai_ulang).resolve():
+        print("Berkas keluaran sama dengan berkas sumber; pilih --keluaran lain.", file=sys.stderr)
+        return 2
+
+    from dotenv import load_dotenv
+
+    from llm_client import GeminiClient
+
+    load_dotenv()
+    nama_kunci = args.kunci_env_juri or args.kunci_env
+    kunci = os.getenv(nama_kunci)
+    if not kunci:
+        print(f"Variabel ENV {nama_kunci} kosong atau tidak ada; isi kunci API di sana atau pilih variabel lain "
+              "dengan --kunci-env-juri atau --kunci-env.", file=sys.stderr)
+        return 2
+    rubrik = muat_rubrik()
+    rubrik_sumber = meta_sumber.get("versi_rubrik")
+    if rubrik_sumber not in (None, versi_rubrik(rubrik)):
+        print("Peringatan: rubrik saat ini berbeda dari rubrik berkas sumber; selisih skor akan tercampur perubahan rubrik.",
+              file=sys.stderr)
+
+    hasil_awal: List[Dict[str, Any]] = []
+    if berkas.exists():
+        lama = json.loads(berkas.read_text(encoding="utf-8"))
+        if args.resume:
+            meta_lama = lama.get("meta", {})
+            if meta_lama.get("versi_rubrik") not in (None, versi_rubrik(rubrik)) or \
+                    meta_lama.get("berkas_sumber") not in (None, _jalur_ringkas(args.nilai_ulang)):
+                print("Rubrik atau berkas sumber berubah sejak hasil lama dibuat; nilai lama tidak sebanding. "
+                      "Pakai --timpa untuk mengulang.", file=sys.stderr)
+                return 2
+            hasil_awal = lama.get("hasil", [])
+        elif lama.get("hasil") and not args.timpa:
+            print(f"{berkas} sudah berisi hasil. Pakai --resume untuk melanjutkan atau --timpa untuk memulai ulang.",
+                  file=sys.stderr)
+            return 2
+
+    klien = GeminiClient(api_key=kunci, model=args.model_juri)
+    print(f"Menilai ulang {_jalur_ringkas(args.nilai_ulang)} dengan juri {klien.model} (juri asli "
+          f"{meta_sumber.get('model_juri') or '-'}); kunci dari {nama_kunci}; agen tidak dijalankan.")
+    meta = {"berkas_sumber": _jalur_ringkas(args.nilai_ulang), "model_agen": meta_sumber.get("model_agen"),
+            "model_juri_sumber": meta_sumber.get("model_juri"), "model_juri": klien.model, "kunci_env": nama_kunci,
+            "dibuat": datetime.now(timezone.utc).isoformat(), "versi_rubrik": versi_rubrik(rubrik),
+            "versi_rubrik_sumber": rubrik_sumber}
+    sumber = [h for h in data["hasil"] if not args.only or h["id"] in set(args.only)]
+    _, status = jalankan_nilai_ulang(sumber, Juri(klien, rubrik, ulang=args.ulang_juri), meta, args.keluaran, nama_dasar,
+                                     hasil_awal=hasil_awal, jeda_detik=args.jeda)
+    print(f"Status: {status}. Hasil: {args.keluaran / (nama_dasar + '.json')} dan {args.keluaran / (nama_dasar + '.md')}")
+    return {"selesai": 0, "berhenti_kuota": 2, "terhenti": 130}.get(status, 1)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--kasus", type=Path, default=DATA_KASUS, help="berkas kasus (bawaan data/eval/kueri_judge.json)")
+    parser.add_argument("--kasus", type=Path, default=None, help="berkas kasus (bawaan data/eval/kueri_judge.json)")
     parser.add_argument("--only", nargs="+", metavar="ID", help="jalankan sebagian kasus")
     parser.add_argument("--model", default=None, help="model agen (bawaan: GEMINI_MODEL atau bawaan kode)")
     parser.add_argument("--model-juri", default=None, help="model juri (bawaan: sama dengan model agen)")
@@ -578,10 +859,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--kunci-env-juri", default=None, metavar="NAMA", help="variabel ENV kunci khusus juri (bawaan sama)")
     parser.add_argument("--jeda", type=float, default=6.0, help="jeda antar-permintaan dalam detik (bawaan 6)")
     parser.add_argument("--ulang-juri", type=int, default=2, help="percobaan ulang bila keluaran juri tidak valid (bawaan 2)")
-    parser.add_argument("--resume", action="store_true", help="lanjutkan results/eval/judge.json yang ada")
+    parser.add_argument("--nilai-ulang", type=Path, default=None, metavar="PATH",
+                        help="nilai ulang jawaban agen dari judge.json sumber dengan --model-juri lain, tanpa memanggil agen; "
+                             "keluaran judge_<model-juri>.json dan .md")
+    parser.add_argument("--resume", action="store_true", help="lanjutkan berkas keluaran yang ada (judge.json, atau judge_<model-juri>.json)")
     parser.add_argument("--timpa", action="store_true", help="timpa hasil lama tanpa --resume")
     parser.add_argument("--keluaran", type=Path, default=DIR_KELUARAN, help="folder hasil (bawaan results/eval)")
     args = parser.parse_args(argv)
+    if args.nilai_ulang:
+        return main_nilai_ulang(args)
 
     from dotenv import load_dotenv
 
@@ -598,7 +884,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"Variabel ENV {nama} kosong atau tidak ada; isi kunci API di sana atau pilih variabel lain "
                   "dengan --kunci-env.", file=sys.stderr)
             return 2
-    daftar = muat_kasus(args.kasus)
+    daftar = muat_kasus(args.kasus or DATA_KASUS)
     if args.only:
         tak_ada = sorted(set(args.only) - {k.id for k in daftar})
         if tak_ada:

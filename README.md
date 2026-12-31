@@ -489,7 +489,7 @@ Parameter decoding yang dikirim ke Gemini: `temperature` tetap `0.0` supaya jawa
 uv run pytest tests/ -q
 ```
 
-Saat ini terdapat **687 tes** yang mencakup validasi data, algoritma rute/penjadwalan, basis pengetahuan, server MCP, inti agen ReAct, runtime, pemformatan UI, antarmuka Gradio, parameter decoding, pertahanan prompt injection, log terstruktur, perhitungan latensi, dan evaluasi juri. Seluruh tes berjalan tanpa memanggil Gemini asli dan tanpa mengunduh model: tes memakai `FakeLLM` dan `HashingEmbedder`.
+Saat ini terdapat **717 tes** yang mencakup validasi data, algoritma rute/penjadwalan, basis pengetahuan, server MCP, inti agen ReAct, runtime, pemformatan UI, antarmuka Gradio, parameter decoding, pertahanan prompt injection, log terstruktur, perhitungan latensi, evaluasi juri, dan penilaian ulang juri pembanding. Seluruh tes berjalan tanpa memanggil Gemini asli dan tanpa mengunduh model: tes memakai `FakeLLM` dan `HashingEmbedder`.
 
 ### Basis Pengetahuan dan Pencarian Semantik (M3)
 
@@ -613,12 +613,14 @@ uv run python scripts/evaluasi_judge.py                                  # selur
 uv run python scripts/evaluasi_judge.py --only J01 J09                   # sebagian kasus
 uv run python scripts/evaluasi_judge.py --resume                         # lanjutkan setelah kuota habis
 uv run python scripts/evaluasi_judge.py --model-juri gemini-3.5-flash-lite --kunci-env GEMINI_API_KEY_2 --jeda 10
+uv run python scripts/evaluasi_judge.py --nilai-ulang results/eval/judge.json --model-juri gemini-3.5-flash   # juri pembanding
 ```
 
 - **Juri**: memberi skor 1 sampai 5 beserta alasan singkat untuk *Faithfulness*, *Relevansi*, *Ketepatan Sitasi*, dan *Ketepatan Pemanggilan Alat*. Keluaran dipaksa JSON bersekema lalu divalidasi Pydantic; keluaran rusak diulang dengan catatan galatnya (`--ulang-juri`). Juri hanya melihat pertanyaan, jawaban, potongan dokumen, dan jejak alat, tidak melihat label kunci. Teks prompt rubriknya ada di `data/eval/rubrik_juri.txt` (bahan Lampiran E); versinya dicatat pada hasil.
 - **Metrik otomatis tanpa LLM**: alat yang dipanggil sesuai harapan, `doc_id` sitasi sesuai harapan, penolakan sesuai harapan, istilah kunci pada jawaban, dan bebas kata terlarang (kasus injeksi).
 - **Kuota dan kunci**: satu kasus memakai sekitar 3 sampai 6 permintaan agen ditambah 1 permintaan juri, sedangkan kuota gratis sekitar 20 per hari per model dan per kunci. Hasil disimpan tiap tahap; saat 429 pengujian berhenti dengan rapi dan `--resume` melanjutkan tanpa mengulang yang sudah selesai (kasus yang hanya belum dinilai tidak dijawab ulang). `--kunci-env` memilih variabel ENV kunci lain; hanya namanya yang dicetak, tidak pernah isinya.
 - **Keluaran**: `results/eval/judge.json` dan `results/eval/judge.md` berisi rata-rata dan simpangan baku per dimensi dan per kategori, persentase lolos tiap metrik otomatis, dan daftar contoh kegagalan. Satu juri dan satu kali jalan per kasus, jadi angkanya gambaran, bukan ukuran yang kokoh secara statistik. Logika penilaian diuji tanpa jaringan oleh `tests/test_evaluasi_judge.py`.
+- **Juri pembanding (`--nilai-ulang`)**: menilai ulang jawaban agen yang sudah tersimpan di `judge.json` memakai model juri lain, tanpa memuat atau memanggil agen, untuk menguji bias *self-preference* (juri yang sama dengan model agen cenderung memberi skor lebih tinggi). Giliran (pertanyaan, jawaban, alat, sitasi) dan metrik otomatis disalin dari berkas sumber; hanya juri yang berjalan, dengan rubrik, validasi Pydantic, `--ulang-juri`, `--jeda`, henti rapi pada 429, dan `--resume` yang sama. `--model-juri` wajib dan harus berbeda dari juri di berkas sumber; `--model` dan `--kasus` tidak berlaku. Hasilnya `results/eval/judge_<model-juri>.json` dan `.md`, sehingga `judge.json` dan `judge.md` tidak tertimpa. Meta mencatat berkas sumber, model agen asli, juri asli dan juri baru, serta hash rubrik (peringatan bila rubrik berbeda dari sumber). Laporan `.md` memuat tabel perbandingan per dimensi: rata-rata juri asli dan juri baru, selisih (positif berarti juri baru lebih murah hati), jumlah kasus dengan skor berbeda, dan kesepakatan persis (persentase kasus dengan skor sama), dihitung berpasangan pada kasus yang dinilai kedua juri. Satu kasus memakai 1 permintaan juri (19 untuk seluruh kasus, belum termasuk pengulangan bila keluaran juri rusak), jadi bisa mendekati batas kuota harian model juri baru; `--resume` melanjutkan keesokan harinya. Diuji tanpa jaringan oleh `tests/test_evaluasi_judge_ulang.py`.
 
 ### Uji Injeksi Prompt (UAS)
 
