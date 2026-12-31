@@ -294,13 +294,14 @@ def git(*args: str) -> str:
 
 
 def peran_dari_readme() -> list:
-    """Baris tabel Anggota Tim README.md: (nama, NIM, peran M4)."""
-    baris = []
-    for b in (ROOT / "README.md").read_text(encoding="utf-8").splitlines():
-        if b.startswith("|") and re.search(r"\| \d{2}S\d{5} \|", b):
-            sel = [c.strip() for c in b.strip().strip("|").split("|")]
-            baris.append((sel[0], sel[1], sel[-1].replace("`", "")))
-    return baris
+    """Tabel Anggota Tim pada README.md: (nama, NIM, kolom "Peran M4")."""
+    teks = (ROOT / "README.md").read_text(encoding="utf-8")
+    baris = [[c.strip() for c in b.strip().strip("|").split("|")]
+             for b in teks.splitlines() if b.startswith("|")]
+    judul = next(b for b in baris if "NIM" in b and "Peran M4" in b)
+    nama, nim, kolom = (judul.index(j) for j in ("Nama", "NIM", "Peran M4"))
+    return [(b[nama], b[nim], b[kolom].replace("`", "")) for b in baris
+            if len(b) == len(judul) and re.fullmatch(r"\d{2}S\d{5}", b[nim])]
 
 
 def hitung_baris_db(workdir: Path) -> dict:

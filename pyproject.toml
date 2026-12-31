@@ -1,7 +1,7 @@
 [project]
 name = "smart-warehouse-agent"
-version = "0.4.0"
-description = "Smart Warehouse Management Agent - Milestone 4: Orkestrasi Agen Cerdas (LLM + RAG + MCP)"
+version = "0.5.0"
+description = "Smart Warehouse Management Agent - Milestone 5: Dashboard Web Gradio & Evaluasi"
 readme = "README.md"
 requires-python = ">=3.10,<3.14"
 authors = [
@@ -13,6 +13,7 @@ dependencies = [
     "chromadb>=1.0,<2",
     "fastmcp>=2,<3",
     "google-genai>=1",
+    "gradio>=6.33,<7",
     "numpy>=1.26",
     "openpyxl>=3.1.5",
     "pypdf>=5.0",
@@ -31,6 +32,10 @@ report = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.uv]
+# Folder proyek di OneDrive menolak hardlink (os error 396), jadi paket disalin.
+link-mode = "copy"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src"]
