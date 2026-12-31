@@ -444,8 +444,9 @@ cp .env.example .env
 | --- | --- |
 | `GEMINI_API_KEY` | Kunci API Gemini milik sendiri (wajib untuk mode Gemini dan skenario). |
 | `GEMINI_MODEL` | Nama model (opsional). Kosong berarti bawaan kode, `gemini-3.5-flash`. Untuk dashboard dan demo disarankan `gemini-3.5-flash-lite` karena lebih cepat. |
+| `GEMINI_TOP_P` | Parameter decoding `top_p`, bilangan 0 sampai 1 (opsional). Kosong berarti `0.95`; nilai di luar rentang diabaikan dengan peringatan di terminal. |
 
-Pengaturan lama berpikir dan streaming dijelaskan pada [Pemecahan Masalah](#pemecahan-masalah). Berkas `.env` diabaikan git; jangan di-commit. Pengujian otomatis tidak memerlukan kunci karena memakai `FakeLLM`.
+Parameter decoding yang dikirim ke Gemini: `temperature` tetap `0.0` supaya jawaban stabil (hanya percobaan ulang atas panggilan alat yang bocor sebagai teks memakai `0.3`), dan `top_p` `0.95` secara bawaan. Pengaturan lama berpikir dan streaming dijelaskan pada [Pemecahan Masalah](#pemecahan-masalah). Berkas `.env` diabaikan git; jangan di-commit. Pengujian otomatis tidak memerlukan kunci karena memakai `FakeLLM`.
 
 ## Cara Memakai Dashboard
 

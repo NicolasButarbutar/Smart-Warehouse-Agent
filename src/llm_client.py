@@ -37,6 +37,9 @@ DEFAULT_MODEL = "gemini-3.5-flash"
 # alih-alih function_call; respons seperti itu diulang, bukan dianggap jawaban.
 BATAS_ULANG_PANGGILAN_BOCOR = 2
 SUHU_ULANG = 0.3
+# Parameter decoding: temperature tetap 0,0 (jawaban setajam mungkin); top_p membatasi pilihan token ke
+# probabilitas kumulatif ini dan dapat diubah lewat GEMINI_TOP_P (0 sampai 1).
+TOP_P_BAWAAN = 0.95
 POLA_PANGGILAN_BOCOR = re.compile(r"\b(?:responsive_call|default_api)\b")
 
 # Seberapa lama model "berpikir" sebelum menjawab. Bawaan sengaja singkat supaya jawaban cepat datang;
@@ -263,6 +266,21 @@ def baca_batas_chunk_pertama() -> float:
     return nilai
 
 
+def baca_top_p() -> float:
+    """Nilai GEMINI_TOP_P (0 sampai 1); kosong atau tidak sah berarti TOP_P_BAWAAN."""
+    teks = (os.getenv("GEMINI_TOP_P") or "").strip()
+    if not teks:
+        return TOP_P_BAWAAN
+    try:
+        nilai = float(teks)
+    except ValueError:
+        nilai = -1.0
+    if not 0.0 <= nilai <= 1.0:
+        log.warning("GEMINI_TOP_P=%r bukan bilangan 0 sampai 1; memakai %s", teks, TOP_P_BAWAAN)
+        return TOP_P_BAWAAN
+    return nilai
+
+
 class GeminiClient:
     """Klien Gemini dengan automatic function calling dimatikan."""
 
@@ -277,6 +295,7 @@ class GeminiClient:
         self.model = model or os.getenv("GEMINI_MODEL") or DEFAULT_MODEL
         self.batas_waktu_detik = batas_waktu_detik
         self.berpikir = konfigurasi_berpikir(self.model)
+        self.top_p = baca_top_p()
         self.mode_stream = baca_mode_stream()
         self.batas_chunk_pertama = baca_batas_chunk_pertama()
         self.jumlah_cadangan = 0  # berapa kali stream lambat dialihkan ke jalur tanpa stream
@@ -305,6 +324,7 @@ class GeminiClient:
                 system_instruction=system_instruction,
                 tools=tools or None,
                 temperature=temperature if percobaan == 0 else max(temperature, SUHU_ULANG),
+                top_p=self.top_p,
                 automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
                 # include_thoughts: tanpa ini Gemini tidak mengirim ringkasan penalaran untuk transkrip.
                 thinking_config=self.berpikir,

@@ -526,6 +526,48 @@ def test_model_gemini_2_memakai_anggaran_bukan_tingkat(monkeypatch):
     assert cfg.thinking_budget == 512 and cfg.thinking_level is None
 
 
+# --- parameter decoding ----------------------------------------------------
+
+
+def _config_terkirim(klien):
+    """Config yang benar-benar diteruskan ke generate_content pada satu panggilan."""
+    terkirim = []
+
+    def panggil(**kw):
+        terkirim.append(kw["config"])
+        return _balasan("ok")
+
+    klien._client.models.generate_content = panggil
+    klien.generate([], [], "sistem")
+    return terkirim[0]
+
+
+def test_top_p_bawaan_095_dan_temperature_tetap_nol():
+    cfg = _config_terkirim(GeminiClient(api_key="kunci-uji"))
+    assert cfg.top_p == 0.95 == llm_client.TOP_P_BAWAAN
+    assert cfg.temperature == 0.0
+
+
+@pytest.mark.parametrize("env,diharapkan", [
+    ("0.5", 0.5), (" 1 ", 1.0), ("0", 0.0),
+    ("", 0.95), ("tinggi", 0.95), ("1.5", 0.95), ("-0.1", 0.95), ("nan", 0.95),
+])
+def test_top_p_dari_env_dan_nilai_tidak_sah_kembali_ke_bawaan(monkeypatch, env, diharapkan):
+    monkeypatch.setenv("GEMINI_TOP_P", env)
+    klien = GeminiClient(api_key="kunci-uji")
+    assert klien.top_p == diharapkan
+    assert _config_terkirim(klien).top_p == diharapkan
+
+
+def test_top_p_ikut_terkirim_pada_percobaan_ulang_panggilan_bocor(monkeypatch):
+    monkeypatch.setenv("GEMINI_TOP_P", "0.8")
+    klien, panggilan = _klien_berurutan(BOCOR, BAIK)
+    _panggil(klien)
+    konfig = [p["generationConfig"] for p in panggilan]
+    assert [k["topP"] for k in konfig] == [0.8, 0.8]
+    assert [k["temperature"] for k in konfig] == [0.0, llm_client.SUHU_ULANG]
+
+
 # --- log durasi permintaan -------------------------------------------------
 
 
