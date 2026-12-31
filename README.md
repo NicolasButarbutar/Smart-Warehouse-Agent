@@ -346,6 +346,7 @@ sequenceDiagram
 | **M3** | Basis Pengetahuan Korpus & Vector Semantic Search | Korpus 18 dokumen enterprise, pipeline ingestion dan word-aware chunking, indeks ChromaDB persisten, hybrid search, serta benchmark temu balik dan penolakan kueri out-of-domain. | ✅ Selesai |
 | **M4** | Orkestrasi Agen Cerdas: LLM + RAG + MCP | Agen ReAct (Gemini) dengan `cari_dokumen` (RAG M3), server FastMCP 9 alat di atas SQLite, koreksi diri, validasi sitasi, penolakan aman, dan transkrip thought trace skenario S1–S7. | ✅ Selesai |
 | **M5** | Dashboard Web, Pengujian & Evaluasi | Dashboard Gradio dengan streaming, multi-turn, jejak berpikir, sitasi interaktif, status sistem, penanganan galat, pengujian otomatis, dan laporan `Grup19-Tugas05.pdf`. | ✅ Selesai |
+| **UAS** | Proyek Akhir: Laporan Teknis Final, Live Demo & Oral Defense | Guardrail prompt injection, log terstruktur, ruff dan cakupan 86%, uji injeksi 3/3, pengukuran latensi dan biaya, LLM-as-a-Judge dan juri pembanding, 717 tes pytest, serta Laporan Teknis Final. | ✅ Selesai |
 
 ## Struktur Direktori
 
@@ -422,11 +423,11 @@ Folder `data/processed/` (selain `kb_config.json`), `data/vectorstore/`, dan `da
 
 Jalankan langkah berikut secara berurutan:
 
-1. **Clone repositori dan pindah ke branch `milestone-5`**:
+1. **Clone repositori dan pindah ke branch `uas-final`** (setelah merge ke `main`, langkah `git checkout` tidak diperlukan):
    ```bash
    git clone https://github.com/NicolasButarbutar/Smart-Warehouse-Agent.git
    cd Smart-Warehouse-Agent
-   git checkout milestone-5
+   git checkout uas-final
    ```
 
 2. **Pasang dependensi**:
