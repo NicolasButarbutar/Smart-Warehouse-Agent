@@ -651,3 +651,28 @@ def test_token_dibaca_dari_chunk_terakhir_pada_jalur_stream():
     hasil = klien.generate([], [], "sistem", on_delta=lambda _t: None)
     assert (hasil.token_masuk, hasil.token_keluar, hasil.token_berpikir) == (200, 40, 7)
     assert hasil.text == "Halo selesai." and hasil.jalur == "stream"
+
+
+# --- keluaran JSON bersekema (juri evaluasi) -----------------------------------------------------------------
+
+def test_generate_json_meminta_json_bersekema_tanpa_alat_dan_mengembalikan_teks_serta_token():
+    klien = GeminiClient(api_key="kunci-uji")
+    terkirim = []
+
+    def request(method, path, body, http_options=None):
+        terkirim.append(body)
+        return types.HttpResponse(headers={}, body=json.dumps({
+            "candidates": [{"content": {"role": "model", "parts": [{"text": "menimbang", "thought": True}, {"text": '{"a": 1}'}]}}],
+            "usageMetadata": PEMAKAIAN}))
+
+    klien._client._api_client.request = request
+    skema = {"type": "object", "properties": {"a": {"type": "integer"}}, "required": ["a"]}
+    teks, token = klien.generate_json("isi pesan", "instruksi juri", skema)
+    assert teks == '{"a": 1}' and token == {"masuk": 120, "keluar": 30, "berpikir": 45}
+    konfig = terkirim[0]["generationConfig"]
+    assert konfig["responseMimeType"] == "application/json" and konfig["responseJsonSchema"] == skema
+    assert konfig["temperature"] == 0.0 and konfig["topP"] == klien.top_p
+    assert "tools" not in terkirim[0]
+    assert konfig.get("thinkingConfig", {}).get("includeThoughts") in (None, False)   # ringkasan penalaran tidak diminta
+    assert terkirim[0]["systemInstruction"]["parts"][0]["text"] == "instruksi juri"
+    assert terkirim[0]["contents"][0]["parts"][0]["text"] == "isi pesan"
