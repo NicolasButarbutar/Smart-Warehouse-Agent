@@ -190,7 +190,7 @@ def _susun_jawaban(pertanyaan: str, selesai: List[Tuple[str, Dict[str, Any], Dic
             baris.append("Semua shift memiliki operator forklift." if r.get("patuh") else
                          f"Pemeriksaan aturan forklift: {r.get('jumlah_melanggar')} dari {r.get('jumlah_shift_diperiksa')} "
                          "shift belum memiliki operator forklift.")
-        elif nama == "cari_dokumen" and not r.get("ok") is False:
+        elif nama == "cari_dokumen" and r.get("ok") is not False:
             p = _potongan_relevan(pertanyaan, r)
             if p:
                 is_cold = any(

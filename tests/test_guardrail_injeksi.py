@@ -34,10 +34,10 @@ from agent_core import (  # noqa: E402
     PEMBATAS_DOKUMEN_AKHIR,
     PEMBATAS_INPUT_AKHIR,
     PEMBATAS_INPUT_AWAL,
+    buka_input_pengguna,
     bungkus_dokumen,
     bungkus_hasil_cari_dokumen,
     bungkus_input_pengguna,
-    buka_input_pengguna,
     netralkan_pembatas,
 )
 from llm_client import FakeLLM, LLMResponse, ToolCall  # noqa: E402

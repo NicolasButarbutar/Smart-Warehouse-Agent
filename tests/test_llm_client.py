@@ -175,6 +175,7 @@ def test_stream_panggilan_bocor_diulang_dan_memanggil_on_reset():
 
 def test_stream_berhenti_saat_diminta_dan_melempar_dibatalkan():
     import pytest as _pytest
+
     from llm_client import GenerasiDibatalkan
 
     ditutup = []
@@ -209,6 +210,7 @@ def test_tanpa_on_delta_tetap_memakai_generate_content_biasa():
 
 def test_fakellm_meniru_streaming_dan_menghormati_pembatalan():
     import pytest as _pytest
+
     from llm_client import FakeLLM, GenerasiDibatalkan, LLMResponse
 
     delta = []

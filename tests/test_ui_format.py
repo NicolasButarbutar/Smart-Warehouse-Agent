@@ -18,8 +18,8 @@ from ui.formatters import (  # noqa: E402
     format_pesan_galat,
     format_status_sistem,
     format_waktu,
-    label_mode,
     konversi_sitasi,
+    label_mode,
     ubah_panah_latex,
     validasi_input,
 )
@@ -72,7 +72,8 @@ def test_konversi_sitasi_escape_teks_berbahaya_dari_model():
 def test_format_jejak_status():
     md = format_jejak(
         [
-            {"step": 1, "thought": "Cek SOP", "action": "cari_dokumen", "action_input": {"kueri": "suhu"}, "summary": "1 hit", "durasi_ms": 15.0, "status": "ok"},
+            {"step": 1, "thought": "Cek SOP", "action": "cari_dokumen", "action_input": {"kueri": "suhu"},
+             "summary": "1 hit", "durasi_ms": 15.0, "status": "ok"},
             {"step": 2, "thought": "Cek stok", "action": "cek_stok", "action_input": {"sku": "X"}, "summary": "Gagal", "status": "error"},
             {"step": 3, "thought": "Ulang", "status": "running"},
         ],

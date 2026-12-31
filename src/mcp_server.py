@@ -26,7 +26,7 @@ from fastmcp.tools.tool import ToolResult
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
 
 from data_loader import LAYOUT_FILE, load_warehouse_graph
-from solver import DAY_NAMES, ShiftType, build_shift_scheduling_csp
+from solver import DAY_NAMES, build_shift_scheduling_csp
 from warehouse_db import DB_PATH, bangun_db, kueri
 from warehouse_search import a_star_search, uniform_cost_search
 

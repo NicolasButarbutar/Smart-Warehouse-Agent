@@ -51,6 +51,37 @@ dev = [
     "ruff>=0.6",
 ]
 
+[tool.ruff]
+target-version = "py312"
+line-length = 150
+# Modul Milestone 1-3 tidak diubah (aturan proyek), jadi tidak ikut dilint.
+extend-exclude = [
+    "src/warehouse_search.py",
+    "src/solver.py",
+    "src/data_loader.py",
+    "src/kb_pipeline.py",
+    "src/kb",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+# Prompt sistem berisi paragraf panjang dalam satu string; memecahnya mengubah teks yang dikirim ke model.
+"src/agent_core.py" = ["E501"]
+
+[tool.ruff.lint.isort]
+# Modul di src/ saling mengimpor sebagai top-level (from kb import config).
+known-first-party = ["agent_core", "agent_runtime", "agent_cli", "kb_tool", "llm_client", "mcp_server",
+                     "warehouse_db", "warehouse_search", "solver", "data_loader", "kb", "ui", "uji_injeksi",
+                     "run_scenarios", "kb_helpers", "conftest", "test_app"]
+
+[tool.coverage.run]
+source = ["src"]
+
+[tool.coverage.report]
+skip_empty = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # Batas per tes: satu tes yang menggantung (thread, event loop, subprocess MCP) gagal dengan jejak tumpukan

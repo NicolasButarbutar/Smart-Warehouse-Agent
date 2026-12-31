@@ -10,12 +10,10 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-import kb_tool
-from kb import config as cfg
-from kb_helpers import HashingEmbedder
-from kb.lexical import BM25Index
-from kb.retriever import Retriever
-from kb.vector_store import ChromaKnowledgeBase
+import kb_tool  # noqa: E402
+from kb import config as cfg  # noqa: E402
+from kb.vector_store import ChromaKnowledgeBase  # noqa: E402
+from kb_helpers import HashingEmbedder  # noqa: E402
 
 
 @pytest.fixture()

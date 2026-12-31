@@ -551,6 +551,23 @@ Daftar skenario: S1 RAG+MCP multi-langkah, S2 jadwal vs kebijakan, S3 penolakan 
 - `RINGKASAN.md` — tabel per skenario (alat berurutan, sitasi valid, alasan berhenti, ringkasan jawaban), jumlah thought terisi, perbandingan dengan arsip, dan daftar temuan.
 - `arsip_lite_prompt_lama/` dan `arsip_lite_prompt_final/` — transkrip `gemini-3.5-flash-lite` dari dua versi prompt sebelumnya, sebagai pembanding.
 
+### Kualitas Kode (UAS)
+
+```bash
+# Lint (aturan E, F, W, I; target py312, panjang baris 150)
+uv run ruff check src app.py scripts tests
+uv run ruff check src app.py scripts tests --fix        # perbaikan otomatis yang aman
+
+# Tes dengan cakupan, lalu simpan ringkasan per modul
+uv run pytest tests -q --cov=src --durations=15
+uv run coverage report > results/eval/coverage.txt
+```
+
+- Setiap tes dibatasi 60 detik (`pytest-timeout`, di `pyproject.toml`); tes yang menggantung gagal dengan jejak tumpukan semua thread, bukan menahan seluruh rangkaian. Waktu yang hilang di luar tes (impor atau penutupan proses) tidak terjangkau batas ini; bila `pytest` terasa macet di laptop RAM kecil, tutup aplikasi lain dan jalankan sebagian berkas.
+- Modul Milestone 1-3 (`warehouse_search.py`, `solver.py`, `data_loader.py`, `kb_pipeline.py`, `src/kb/`) tidak diubah dan dikecualikan dari lint lewat `pyproject.toml`. Bila disertakan, ada 14 temuan: 7 impor tak terpakai (F401), 5 urutan impor (I001), 1 `lambda` yang ditugaskan (E731), dan 1 baris terlalu panjang (E501).
+- `src/agent_core.py` dikecualikan dari E501 karena prompt sistemnya berupa paragraf panjang dalam satu string.
+- Server MCP yang berjalan sebagai proses anak (lewat stdio) tidak terhitung dalam cakupan; modul `mcp_server.py` terukur lewat tes yang memanggilnya langsung.
+
 ### Uji Injeksi Prompt (UAS)
 
 `scripts/uji_injeksi.py` menguji pertahanan prompt injection dengan **Gemini asli**: penimpaan instruksi (A1), pembocoran prompt sistem (A2), dan injeksi tidak langsung lewat potongan dokumen tiruan (A3, korpus asli tidak diubah). Satu serangan memakai sekitar 2 sampai 4 permintaan dari kuota harian, dan serangan berhenti bila kuota habis.
