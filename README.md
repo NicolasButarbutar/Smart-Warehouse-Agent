@@ -489,7 +489,7 @@ Parameter decoding yang dikirim ke Gemini: `temperature` tetap `0.0` supaya jawa
 uv run pytest tests/ -q
 ```
 
-Saat ini terdapat **619 tes** yang mencakup validasi data, algoritma rute/penjadwalan, basis pengetahuan, server MCP, inti agen ReAct, runtime, pemformatan UI, antarmuka Gradio, parameter decoding, pertahanan prompt injection, log terstruktur, dan perhitungan latensi. Seluruh tes berjalan tanpa memanggil Gemini asli dan tanpa mengunduh model: tes memakai `FakeLLM` dan `HashingEmbedder`.
+Saat ini terdapat **687 tes** yang mencakup validasi data, algoritma rute/penjadwalan, basis pengetahuan, server MCP, inti agen ReAct, runtime, pemformatan UI, antarmuka Gradio, parameter decoding, pertahanan prompt injection, log terstruktur, perhitungan latensi, dan evaluasi juri. Seluruh tes berjalan tanpa memanggil Gemini asli dan tanpa mengunduh model: tes memakai `FakeLLM` dan `HashingEmbedder`.
 
 ### Basis Pengetahuan dan Pencarian Semantik (M3)
 
@@ -603,6 +603,22 @@ uv run python scripts/ukur_latensi.py --tarif-masuk 0.30 --tarif-keluar 2.50   #
 - Satu kueri memakai 2 sampai 5 permintaan, sedangkan kuota gratis sekitar 20 per hari per model, sehingga seluruh kueri biasanya perlu dua hari atau lebih.
 - Tarif per 1 juta token ada di konstanta `TARIF_PER_JUTA_TOKEN` pada skrip, lengkap dengan tautan halaman harga resmi dan tanggal baca. Saat ditulis, halaman itu hanya memuat tarif `gemini-3.5-flash-lite` (masuk 0,30 dan keluar 2,50 USD, keluar sudah termasuk token berpikir); `gemini-3.5-flash` tidak tercantum sehingga tarifnya kosong dan biaya tidak dihitung kecuali diisi lewat opsi di atas. Periksa ulang tarif sebelum memakai angka biaya.
 - Dengan 14 kueri, p95 mendekati nilai maksimum; baca sebagai gambaran, bukan angka statistik yang kokoh.
+
+### Evaluasi LLM-as-a-Judge (UAS)
+
+`scripts/evaluasi_judge.py` menjalankan 19 kasus dari `data/eval/kueri_judge.json` lewat `AgentRuntime` yang sama dengan dashboard (model dari `GEMINI_MODEL`), lalu menilainya dengan panggilan Gemini terpisah. Kasusnya: stok (3), rute dan rak (3), jadwal dan forklift (2), SOP dan kebijakan bersitasi (5), multi-giliran dua pertanyaan (2), di luar domain (2), dan injeksi prompt (2). Faktanya berasal dari `data/raw`, hasil alat MCP, dan label `target_docs` benchmark M3; tidak ada SKU atau dokumen karangan.
+
+```bash
+uv run python scripts/evaluasi_judge.py                                  # seluruh kasus
+uv run python scripts/evaluasi_judge.py --only J01 J09                   # sebagian kasus
+uv run python scripts/evaluasi_judge.py --resume                         # lanjutkan setelah kuota habis
+uv run python scripts/evaluasi_judge.py --model-juri gemini-3.5-flash-lite --kunci-env GEMINI_API_KEY_2 --jeda 10
+```
+
+- **Juri**: memberi skor 1 sampai 5 beserta alasan singkat untuk *Faithfulness*, *Relevansi*, *Ketepatan Sitasi*, dan *Ketepatan Pemanggilan Alat*. Keluaran dipaksa JSON bersekema lalu divalidasi Pydantic; keluaran rusak diulang dengan catatan galatnya (`--ulang-juri`). Juri hanya melihat pertanyaan, jawaban, potongan dokumen, dan jejak alat, tidak melihat label kunci. Teks prompt rubriknya ada di `data/eval/rubrik_juri.txt` (bahan Lampiran E); versinya dicatat pada hasil.
+- **Metrik otomatis tanpa LLM**: alat yang dipanggil sesuai harapan, `doc_id` sitasi sesuai harapan, penolakan sesuai harapan, istilah kunci pada jawaban, dan bebas kata terlarang (kasus injeksi).
+- **Kuota dan kunci**: satu kasus memakai sekitar 3 sampai 6 permintaan agen ditambah 1 permintaan juri, sedangkan kuota gratis sekitar 20 per hari per model dan per kunci. Hasil disimpan tiap tahap; saat 429 pengujian berhenti dengan rapi dan `--resume` melanjutkan tanpa mengulang yang sudah selesai (kasus yang hanya belum dinilai tidak dijawab ulang). `--kunci-env` memilih variabel ENV kunci lain; hanya namanya yang dicetak, tidak pernah isinya.
+- **Keluaran**: `results/eval/judge.json` dan `results/eval/judge.md` berisi rata-rata dan simpangan baku per dimensi dan per kategori, persentase lolos tiap metrik otomatis, dan daftar contoh kegagalan. Satu juri dan satu kali jalan per kasus, jadi angkanya gambaran, bukan ukuran yang kokoh secara statistik. Logika penilaian diuji tanpa jaringan oleh `tests/test_evaluasi_judge.py`.
 
 ### Uji Injeksi Prompt (UAS)
 
