@@ -16,7 +16,7 @@ src\kb\retriever.py          42      0   100%
 src\kb\vector_store.py       98      7    93%
 src\kb_pipeline.py           89     89     0%
 src\kb_tool.py               43      5    88%
-src\llm_client.py           381      5    99%
+src\llm_client.py           390      5    99%
 src\mcp_server.py           268     11    96%
 src\observabilitas.py        60      2    97%
 src\solver.py               205     10    95%
@@ -27,6 +27,6 @@ src\ui\tema.py               26      0   100%
 src\warehouse_db.py          66      9    86%
 src\warehouse_search.py      93     15    84%
 ---------------------------------------------
-TOTAL                      3667    517    86%
+TOTAL                      3676    517    86%
 
 1 empty file skipped.
