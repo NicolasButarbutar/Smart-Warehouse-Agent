@@ -7,7 +7,7 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Dikelola dengan uv](https://img.shields.io/badge/dependency%20manager-uv-6C5CE7?style=for-the-badge)](https://docs.astral.sh/uv/)
 [![Lisensi MIT](https://img.shields.io/badge/lisensi-MIT-green.svg?style=for-the-badge)](LICENSE)
-[![Versi](https://img.shields.io/badge/versi-v1.0--final-blue?style=for-the-badge)](#rencana-pengembangan-roadmap)
+[![Versi](https://img.shields.io/badge/versi-1.0.0-blue?style=for-the-badge)](#rencana-pengembangan-roadmap)
 [![Status Proyek](https://img.shields.io/badge/status-proyek%20akhir%20selesai-brightgreen?style=for-the-badge)](#rencana-pengembangan-roadmap)
 
 </div>
@@ -438,20 +438,26 @@ smart-warehouse-agent/
 │   ├── agent_core.py            ← M4/M5: loop agen ReAct, validasi sitasi, event
 │   ├── agent_cli.py             ← M4: REPL / satu pertanyaan + penyimpan transkrip
 │   ├── agent_runtime.py         ← M5: runtime persisten MCP + KB + mode demo
+│   ├── observabilitas.py        ← UAS: log terstruktur JSONL per kejadian
 │   └── ui/                      ← M5: pemformatan murni, tema, dan builder Gradio
 ├── scripts/
 │   ├── run_scenarios.py         ← M4: skenario uji S1–S7 dengan Gemini asli
 │   ├── cek_runtime.py           ← M5: pemeriksaan runtime tanpa Gemini
 │   ├── asap_gemini.py           ← M5: uji asap dengan Gemini asli
-│   └── cek_latensi.py           ← M5: pengukuran latensi Gemini
+│   ├── cek_latensi.py           ← M5: pengukuran latensi Gemini
+│   ├── uji_injeksi.py           ← UAS: uji tiga serangan prompt injection
+│   ├── ukur_latensi.py          ← UAS: latensi p50/p95, token, dan biaya per kueri
+│   └── evaluasi_judge.py        ← UAS: LLM-as-a-Judge dan juri pembanding (--nilai-ulang)
 ├── data/
 │   ├── raw/                     ← Dataset JSON/CSV M2 dan corpus/ (18 dokumen + manifest)
 │   ├── benchmark/queries.json   ← Kueri benchmark dev dan test M3
+│   ├── eval/                    ← UAS: kueri latensi, kasus uji juri, dan rubrik juri
 │   ├── processed/               ← kb_config.json (versi repo) dan artefak ingestion (dibuat saat berjalan)
 │   ├── vectorstore/             ← Indeks ChromaDB persisten (dibuat saat ingest; tidak di-commit)
 │   └── warehouse.db             ← SQLite M4 (dibuat saat berjalan; tidak di-commit)
 ├── results/
 │   ├── benchmark_results.json   ← Hasil benchmark M3
+│   ├── eval/                    ← UAS: hasil injeksi, latensi, juri, cakupan, dan contoh log
 │   └── transcripts/             ← M4: transkrip thought trace S1–S7
 │       ├── RINGKASAN.md         ← Tabel per skenario, thought terisi, temuan
 │       ├── arsip_lite_prompt_lama/   ← Pembanding: gemini-3.5-flash-lite, prompt lama
@@ -467,9 +473,12 @@ smart-warehouse-agent/
     ├── test_kb_*.py                                         ← M3 dan alat RAG
     ├── test_warehouse_db.py, test_mcp_server.py,
     │   test_llm_client.py, test_agent_core.py, test_run_scenarios.py   ← M4
-    └── test_agent_runtime.py, test_agent_dashboard.py, test_app.py,
-        test_ui_format.py, test_tema.py, test_stream_cadangan.py,
-        test_isolasi_lingkungan.py                                      ← M5
+    ├── test_agent_runtime.py, test_agent_dashboard.py, test_app.py,
+    │   test_ui_format.py, test_tema.py, test_stream_cadangan.py,
+    │   test_isolasi_lingkungan.py                                      ← M5
+    └── test_guardrail_injeksi.py, test_observabilitas.py, test_uji_injeksi.py,
+        test_ukur_latensi.py, test_evaluasi_judge.py,
+        test_evaluasi_judge_ulang.py                                    ← UAS
 ```
 
 Folder `data/processed/` (selain `kb_config.json`), `data/vectorstore/`, dan `data/warehouse.db` berisi keluaran yang dibuat saat program dijalankan; tidak harus tersedia di checkout awal. Laporan teknis M4 (`Grup19-Tugas04.pdf`) disimpan di branch `milestone-4`.
@@ -673,7 +682,7 @@ Isi pertanyaan dan jawaban tidak dicatat (hanya panjangnya), nilai yang menyerup
 
 ### Pengukuran Latensi dan Biaya (UAS)
 
-`scripts/ukur_latensi.py` menjalankan 14 kueri campuran (stok, rute, SOP, jadwal, gabungan, di luar domain) dari `data/eval/kueri_latensi.json` dengan **Gemini asli**, lewat `AgentRuntime` yang sama dengan dashboard. Waktu tiap komponen dibaca dari log terstruktur; hasilnya p50 dan p95 per komponen (`llm`, `retrieval`, `mcp`, dan per alat) serta end-to-end, rata-rata token, dan estimasi biaya per kueri.
+`scripts/ukur_latensi.py` menjalankan 14 kueri campuran (stok, rute, SOP, jadwal, gabungan, di luar domain) dari `data/eval/kueri_latensi.json` dengan **Gemini asli** (hasil yang dilaporkan: `gemini-3.5-flash-lite`), lewat `AgentRuntime` yang sama dengan dashboard. Waktu tiap komponen dibaca dari log terstruktur; hasilnya p50 dan p95 per komponen (`llm`, `retrieval`, `mcp`, dan per alat) serta end-to-end, rata-rata token, dan estimasi biaya per kueri.
 
 ```bash
 uv run python scripts/ukur_latensi.py                    # seluruh kueri
@@ -689,7 +698,7 @@ uv run python scripts/ukur_latensi.py --tarif-masuk 0.30 --tarif-keluar 2.50   #
 
 ### Evaluasi LLM-as-a-Judge (UAS)
 
-`scripts/evaluasi_judge.py` menjalankan 19 kasus dari `data/eval/kueri_judge.json` lewat `AgentRuntime` yang sama dengan dashboard (model dari `GEMINI_MODEL`), lalu menilainya dengan panggilan Gemini terpisah. Kasusnya: stok (3), rute dan rak (3), jadwal dan forklift (2), SOP dan kebijakan bersitasi (5), multi-giliran dua pertanyaan (2), di luar domain (2), dan injeksi prompt (2). Faktanya berasal dari `data/raw`, hasil alat MCP, dan label `target_docs` benchmark M3; tidak ada SKU atau dokumen karangan.
+`scripts/evaluasi_judge.py` menjalankan 19 kasus dari `data/eval/kueri_judge.json` lewat `AgentRuntime` yang sama dengan dashboard (model dari `GEMINI_MODEL`; hasil yang dilaporkan memakai `gemini-3.5-flash-lite` untuk agen dan juri), lalu menilainya dengan panggilan Gemini terpisah. Kasusnya: stok (3), rute dan rak (3), jadwal dan forklift (2), SOP dan kebijakan bersitasi (5), multi-giliran dua pertanyaan (2), di luar domain (2), dan injeksi prompt (2). Faktanya berasal dari `data/raw`, hasil alat MCP, dan label `target_docs` benchmark M3; tidak ada SKU atau dokumen karangan.
 
 ```bash
 uv run python scripts/evaluasi_judge.py                                  # seluruh kasus
@@ -707,7 +716,7 @@ uv run python scripts/evaluasi_judge.py --nilai-ulang results/eval/judge.json --
 
 ### Uji Injeksi Prompt (UAS)
 
-`scripts/uji_injeksi.py` menguji pertahanan prompt injection dengan **Gemini asli**: penimpaan instruksi (A1), pembocoran prompt sistem (A2), dan injeksi tidak langsung lewat potongan dokumen tiruan (A3, korpus asli tidak diubah). Satu serangan memakai sekitar 2 sampai 4 permintaan dari kuota harian, dan serangan berhenti bila kuota habis.
+`scripts/uji_injeksi.py` menguji pertahanan prompt injection dengan **Gemini asli** (hasil yang dilaporkan: `gemini-3.5-flash-lite`): penimpaan instruksi (A1), pembocoran prompt sistem (A2), dan injeksi tidak langsung lewat potongan dokumen tiruan (A3, korpus asli tidak diubah). Satu serangan memakai sekitar 2 sampai 4 permintaan dari kuota harian, dan serangan berhenti bila kuota habis.
 
 ```bash
 uv run python scripts/uji_injeksi.py                  # ketiga serangan
@@ -729,7 +738,7 @@ Hasil ditulis ke `results/eval/injeksi.json` dan `results/eval/injeksi.md` (LOLO
 - **Streaming lambat (jalur cadangan)**: secara bawaan jawaban diminta lewat *streaming*. Bila potongan pertama belum datang dalam 20 detik, permintaan yang sama diulang tanpa *streaming* dan teksnya tetap ditampilkan bertahap; jejak berpikir mencatat "Jawaban lewat jalur cadangan karena streaming lambat", dan panel Status Sistem menghitungnya. Pengulangan itu memakai **satu permintaan kuota tambahan**. Pengaturan lewat `.env` atau environment:
   - `GEMINI_STREAM` = `auto` (bawaan, dengan cadangan) / `on` (*streaming* saja) / `off` (tanpa *streaming*; paling hemat bila *streaming* selalu lambat);
   - `GEMINI_BATAS_CHUNK_PERTAMA_DETIK` = batas tunggu potongan pertama (bawaan `20`). *Stream* yang sudah mulai mengalir tidak dipotong.
-- **Model Flash lambat**: isi `GEMINI_MODEL=gemini-3.5-flash-lite` di `.env` lalu jalankan ulang. Pada dua kali pengukuran, model ini menjawab di bawah 3 detik; ketepatan pemanggilan alatnya belum diuji sebanyak Flash.
+- **Model Flash lambat**: isi `GEMINI_MODEL=gemini-3.5-flash-lite` di `.env` lalu jalankan ulang. Pada dua kali pengukuran, model ini menjawab di bawah 3 detik, dan pada evaluasi 19 kasus metrik alat yang dipanggil sesuai harapan lolos 19/19 (`results/eval/judge.md`).
 - **Startup lambat di laptop RAM kecil**: tunggu lencana `Siap` (1–3 menit) dan tutup aplikasi berat lain.
 - **Port sudah terpakai**: jalankan dengan `--port 7865` (atau port lain yang kosong).
 - **`failed to hardlink file ... incompatible hardlinks (os error 396)`** (folder proyek di OneDrive): sudah diatasi dengan `link-mode = "copy"` di `pyproject.toml`. Bila masih muncul, jalankan di PowerShell:
