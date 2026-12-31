@@ -373,6 +373,13 @@ Korpus basis pengetahuan dibangun khusus untuk gudang fiktif **Gudang Nusantara 
 | `MAN-01` | Manual Penggunaan WMS dan Perangkat Genggam | Sistem | Manual | TXT |
 | `REG-01` | Ringkasan Regulasi Ketenagakerjaan dan K3 untuk Operasi Gudang | Regulasi | Regulasi | PDF |
 
+### Kueri Benchmark
+
+Evaluasi temu balik menggunakan berkas `data/benchmark/queries.json` yang berisi **67 kueri** terbagi menjadi dua himpunan terpisah:
+
+- **Himpunan `dev` (34 kueri)**: 4 kueri `literal`, 13 kueri `sinonim`, 5 kueri `ambigu`, dan 12 kueri di luar domain (`ood`). Digunakan untuk **memilih model embedding, konfigurasi chunking, dan mengkalibrasi ambang relevansi** (`tau`).
+- **Himpunan `test` (33 kueri)**: **4 kueri `literal`**, **12 kueri `sinonim`**, **5 kueri `ambigu`**, dan **12 kueri di luar domain (`ood`)** (21 kueri dalam domain dan 12 kueri di luar domain). Digunakan khusus untuk **evaluasi akhir terpisah** guna mengukur generalisasi sistem tanpa bias pemilihan parameter.
+
 ## Struktur Direktori
 
 ```text
