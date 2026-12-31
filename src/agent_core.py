@@ -8,6 +8,7 @@ import logging
 import re
 import threading
 import time
+import uuid
 from contextlib import AsyncExitStack
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -304,6 +305,10 @@ class AgentResult:
     # dashboard meneruskannya sebagai `prior_chunks` pada giliran berikutnya.
     retrieved_chunks: List[Dict[str, Any]] = field(default_factory=list)
     durasi_ms: Optional[int] = None  # total satu giliran, termasuk validasi sitasi
+    # Jumlah token seluruh panggilan model pada giliran ini (0 bila model tidak melaporkannya, mis. FakeLLM).
+    token_masuk: int = 0
+    token_keluar: int = 0
+    token_berpikir: int = 0
     timestamp: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
@@ -598,6 +603,8 @@ async def run_agent_async(
     cancel_event: Optional[threading.Event] = None,
     mcp_client: Any = None,
     mcp_tools: Optional[Sequence[Any]] = None,
+    jejak_log: Any = None,
+    sesi_id: Optional[str] = None,
 ) -> AgentResult:
     """Menjalankan loop ReAct secara asinkron dengan klien MCP fastmcp.
 
@@ -619,6 +626,9 @@ async def run_agent_async(
       tanpa membuka atau menutup koneksi dan tidak memancarkan event mcp_status. Bila koneksi putus
       di tengah sesi, hasilnya GALAT_MCP. Harus dipakai pada event loop tempat klien dibuat.
     - mcp_tools: daftar alat server yang sudah diketahui, supaya list_tools tidak dipanggil tiap giliran.
+    - jejak_log: objek dengan metode catat(**kolom) (lihat observabilitas.JejakLog); bila diberikan, tiap
+      panggilan model, pencarian dokumen, alat MCP, dan giliran utuh dicatat sebagai satu baris JSON.
+      sesi_id: pengenal sesi pada baris log itu. Tanpa jejak_log tidak ada yang dicatat.
 
     Panggilan model dijalankan lewat asyncio.to_thread sehingga event loop tidak terblokir; karena itu
     on_event (dan on_delta) dapat dipanggil dari thread pekerja dan harus aman lintas thread.
@@ -640,6 +650,39 @@ async def run_agent_async(
     final_answer = ""
     pesan_galat_llm: Optional[str] = None
     detail_galat_llm: Optional[str] = None
+    giliran_id = uuid.uuid4().hex[:12]
+    token_total = {"masuk": 0, "keluar": 0, "berpikir": 0}
+
+    def catat(**kolom: Any) -> None:
+        if jejak_log is None:
+            return
+        try:
+            jejak_log.catat(sesi=sesi_id or "-", giliran=giliran_id, **kolom)
+        except Exception:  # pencatatan tidak boleh menjatuhkan agen
+            log.exception("Mencatat log jejak gagal")
+
+    def catat_llm(langkah: Any, mulai_llm: float, balasan: Any, kegagalan_llm: Optional[Dict[str, Any]]) -> None:
+        token = {k: getattr(balasan, f"token_{k}", None) for k in token_total}
+        for k, nilai in token.items():
+            token_total[k] += nilai or 0
+        status, kode = "ok", None
+        if kegagalan_llm:
+            status = "dibatalkan" if kegagalan_llm.get("kode") == "DIBATALKAN" else "galat"
+            kode = kegagalan_llm.get("kode_detail") or kegagalan_llm.get("kode")
+        catat(langkah=langkah, komponen="llm", nama=getattr(llm, "model", None) or "llm",
+              durasi_ms=round((time.perf_counter() - mulai_llm) * 1000), status=status, kode=kode,
+              jalur=getattr(balasan, "jalur", None), token_masuk=token["masuk"], token_keluar=token["keluar"],
+              token_berpikir=token["berpikir"])
+
+    def catat_alat(langkah: int, nama: str, durasi: int, hasil_alat: Any) -> None:
+        gagal = isinstance(hasil_alat, dict) and hasil_alat.get("ok") is False
+        tambahan: Dict[str, Any] = {}
+        if nama == "cari_dokumen" and isinstance(hasil_alat, dict) and "potongan" in hasil_alat:
+            tambahan = {"jumlah_potongan": len(hasil_alat.get("potongan") or []),
+                        "di_bawah_ambang": hasil_alat.get("di_bawah_ambang")}
+        catat(langkah=langkah, komponen="retrieval" if nama == "cari_dokumen" else "mcp", nama=nama,
+              durasi_ms=durasi, status="galat" if gagal else "ok",
+              kode=hasil_alat.get("kode") if gagal else None, **tambahan)
 
     def catat_galat(rincian: Dict[str, Any], thought: Optional[str] = None) -> None:
         trace.append(TraceStep(step=len(trace) + 1, thought=thought, observation=rincian))
@@ -703,8 +746,10 @@ async def run_agent_async(
                     stopped_reason = "DIBATALKAN"
                     break
                 pancarkan("step_start", step=step_num, max_steps=max_steps)
+                mulai_llm = time.perf_counter()
                 resp, kegagalan = await asyncio.to_thread(
                     _minta_llm, llm, contents, gemini_tools, system_prompt, **opsi_llm)
+                catat_llm(step_num, mulai_llm, resp, kegagalan)
                 if kegagalan:
                     buang_draf("dibatalkan" if kegagalan.get("kode") == "DIBATALKAN" else "galat")
                     catat_galat(kegagalan)
@@ -840,6 +885,7 @@ async def run_agent_async(
                                         "Sambungkan ulang server alat lalu ulangi pertanyaan.",
                                     )
                                     durasi = round((time.perf_counter() - mulai) * 1000)
+                                    catat_alat(step_num, call.name, durasi, obs_putus)
                                     trace.append(TraceStep(step=step_num, thought=alasan, action=call.name,
                                                            action_input=args, observation=obs_putus,
                                                            durasi_ms=durasi))
@@ -856,6 +902,7 @@ async def run_agent_async(
                             )
 
                     durasi = round((time.perf_counter() - mulai) * 1000)
+                    catat_alat(step_num, call.name, durasi, obs)
                     trace.append(
                         TraceStep(
                             step=step_num,
@@ -918,8 +965,10 @@ async def run_agent_async(
                 contents.append(
                     types.Content(role="user", parts=[types.Part.from_text(text=fix_prompt)])
                 )
+                mulai_llm = time.perf_counter()
                 fix_resp, kegagalan = await asyncio.to_thread(
                     _minta_llm, llm, contents, gemini_tools, system_prompt)
+                catat_llm("perbaikan_sitasi", mulai_llm, fix_resp, kegagalan)
                 if kegagalan:
                     catat_galat(kegagalan, "Perbaikan sitasi gagal; menerapkan penanganan pasca-validasi.")
                 elif (fix_resp.text or "").strip():
@@ -993,7 +1042,16 @@ async def run_agent_async(
         model=getattr(llm, "model", None),
         retrieved_chunks=list(retrieved_chunks),
         durasi_ms=round((time.perf_counter() - t_mulai) * 1000),
+        token_masuk=token_total["masuk"],
+        token_keluar=token_total["keluar"],
+        token_berpikir=token_total["berpikir"],
     )
+    catat(komponen="giliran", nama="end_to_end", durasi_ms=hasil.durasi_ms, langkah=len(trace),
+          status="ok" if stopped_reason == "final_answer" else ("dibatalkan" if stopped_reason == "DIBATALKAN" else "galat"),
+          kode=None if stopped_reason == "final_answer" else stopped_reason, model=hasil.model,
+          alat=list(tools_used), sitasi_valid=citations_valid, pertanyaan_panjang=len(question),
+          jawaban_panjang=len(final_answer or ""), token_masuk=token_total["masuk"], token_keluar=token_total["keluar"],
+          token_berpikir=token_total["berpikir"])
     pancarkan("answer_final", text=hasil.answer, citations_valid=hasil.citations_valid,
               citation_issues=list(hasil.citation_issues), stopped_reason=hasil.stopped_reason,
               error_detail=detail_galat_llm)
@@ -1013,6 +1071,8 @@ def run_agent(
     prior_chunks: Optional[List[Dict[str, Any]]] = None,
     on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
     cancel_event: Optional[threading.Event] = None,
+    jejak_log: Any = None,
+    sesi_id: Optional[str] = None,
 ) -> AgentResult:
     """Pembungkus sinkron untuk run_agent_async (parameter opsional dijelaskan di sana)."""
     return asyncio.run(
@@ -1027,5 +1087,7 @@ def run_agent(
             prior_chunks=prior_chunks,
             on_event=on_event,
             cancel_event=cancel_event,
+            jejak_log=jejak_log,
+            sesi_id=sesi_id,
         )
     )

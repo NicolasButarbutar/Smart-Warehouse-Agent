@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Tuple
@@ -13,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agent_core import AgentResult, run_agent
 from llm_client import GeminiClient
+from observabilitas import JejakLog
 
 DEFAULT_TRANSCRIPTS_DIR = (
     Path(__file__).resolve().parent.parent / "results" / "transcripts"
@@ -108,9 +110,10 @@ def main() -> int:
     args = parser.parse_args()
 
     llm = GeminiClient()
+    jejak, sesi = JejakLog(), uuid.uuid4().hex[:12]  # log JSON per kejadian di results/logs/
 
     if args.question:
-        result = run_agent(args.question, llm)
+        result = run_agent(args.question, llm, jejak_log=jejak, sesi_id=sesi)
         json_path, md_path = save_transcript(result, args.transcripts_dir)
         print(result.answer)
         print(f"\n[Transkrip disimpan: {md_path} & {json_path}]")
@@ -125,7 +128,7 @@ def main() -> int:
             break
         if not q or q.lower() in {"exit", "quit", "keluar"}:
             break
-        result = run_agent(q, llm)
+        result = run_agent(q, llm, jejak_log=jejak, sesi_id=sesi)
         json_path, md_path = save_transcript(result, args.transcripts_dir)
         print(f"\nAgen> {result.answer}")
         print(f"[Transkrip: {md_path.name}]")

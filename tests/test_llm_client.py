@@ -606,3 +606,48 @@ def test_log_terminal_dipasang_sekali_dengan_awalan_swa(capsys):
         llm_client.log.handlers[:] = lama[0]
         llm_client.log.setLevel(lama[1])
         llm_client.log.propagate = lama[2]
+
+
+# --- pemakaian token dari usage_metadata ---------------------------------------------------------
+
+PEMAKAIAN = {"promptTokenCount": 120, "candidatesTokenCount": 30, "thoughtsTokenCount": 45, "totalTokenCount": 195}
+
+
+def test_token_dibaca_dari_usage_metadata_jalur_biasa():
+    klien, _ = _klien_berurutan({"content": {"role": "model", "parts": [{"text": "ok"}]}})
+    klien._client._api_client.request = lambda method, path, body, http_options=None: types.HttpResponse(
+        headers={}, body=json.dumps({"candidates": [{"content": {"role": "model", "parts": [{"text": "ok"}]}}],
+                                     "usageMetadata": PEMAKAIAN}))
+    hasil = _panggil(klien)
+    assert (hasil.token_masuk, hasil.token_keluar, hasil.token_berpikir) == (120, 30, 45)
+
+
+def test_token_dijumlahkan_bila_panggilan_bocor_diulang():
+    def balasan(isi):
+        return {"candidates": [isi], "usageMetadata": PEMAKAIAN}
+
+    klien = GeminiClient(api_key="kunci-uji")
+    urutan = iter([balasan(BOCOR), balasan(BAIK)])
+    klien._client._api_client.request = lambda method, path, body, http_options=None: types.HttpResponse(
+        headers={}, body=json.dumps(next(urutan)))
+    hasil = _panggil(klien)
+    assert [c.name for c in hasil.tool_calls] == ["cari_dokumen"]
+    assert (hasil.token_masuk, hasil.token_keluar, hasil.token_berpikir) == (240, 60, 90)
+
+
+def test_token_kosong_bila_gemini_tidak_melaporkan_pemakaian():
+    klien, _ = _klien_tiruan([{"text": "ok"}])
+    hasil = _panggil(klien)
+    assert (hasil.token_masuk, hasil.token_keluar, hasil.token_berpikir) == (None, None, None)
+
+
+def test_token_dibaca_dari_chunk_terakhir_pada_jalur_stream():
+    akhir = _chunk(types.Part(text="selesai."))
+    akhir.usage_metadata = types.GenerateContentResponseUsageMetadata(
+        prompt_token_count=200, candidates_token_count=40, thoughts_token_count=7)
+    tengah = _chunk(types.Part(text="Halo "))
+    tengah.usage_metadata = types.GenerateContentResponseUsageMetadata(prompt_token_count=200, candidates_token_count=5)
+    klien = _klien_stream([tengah, akhir])
+    hasil = klien.generate([], [], "sistem", on_delta=lambda _t: None)
+    assert (hasil.token_masuk, hasil.token_keluar, hasil.token_berpikir) == (200, 40, 7)
+    assert hasil.text == "Halo selesai." and hasil.jalur == "stream"

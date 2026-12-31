@@ -266,6 +266,7 @@ class AgentRuntime:
         model: Optional[str] = None,
         transcripts_dir: Optional[Path] = None,
         batas_giliran_detik: float = BATAS_GILIRAN_DETIK,
+        jejak_log: Any = None,
     ) -> None:
         """
         mode: "demo" memaksa FakeLLM; selain itu Gemini bila GEMINI_API_KEY ada (SWA_MODE=demo juga memaksa demo).
@@ -280,6 +281,7 @@ class AgentRuntime:
         self._kb_bawaan = kb_loader is None
         self._dir_transkrip = Path(transcripts_dir) if transcripts_dir else DIR_TRANSKRIP_DASHBOARD
         self._batas_giliran = batas_giliran_detik
+        self._jejak_log = jejak_log  # observabilitas.JejakLog; None berarti tidak mencatat log jejak
 
         kunci = bool(os.getenv("GEMINI_API_KEY"))
         diminta = (mode or os.getenv("SWA_MODE") or "").strip().lower()
@@ -668,13 +670,14 @@ class AgentRuntime:
         on_event: Optional[EventCallback] = None,
         cancel_event: Optional[threading.Event] = None,
         llm: Any = None,
+        sesi_id: Optional[str] = None,
     ) -> AgentResult:
         """Menjalankan satu pertanyaan; boleh dipanggil dari thread mana pun, satu per satu
         (pemanggil lain menunggu). Selalu mengembalikan AgentResult, tidak pernah melempar exception."""
         mulai = time.perf_counter()
         pancar = self._pembungkus_event(on_event)
         try:
-            return self._ask(question, history, prior_chunks, pancar, cancel_event, llm, mulai)
+            return self._ask(question, history, prior_chunks, pancar, cancel_event, llm, mulai, sesi_id)
         except Exception as exc:
             log.exception("ask() gagal tak terduga")
             return self._hasil_galat(
@@ -682,7 +685,8 @@ class AgentRuntime:
                 f"Detail teknis: {_ringkas_galat(exc)}", pancar, mulai)
 
     def _ask(self, question: str, history: Any, prior_chunks: Any, pancar: EventCallback,
-             cancel_event: Optional[threading.Event], llm: Any, mulai: float) -> AgentResult:
+             cancel_event: Optional[threading.Event], llm: Any, mulai: float,
+             sesi_id: Optional[str] = None) -> AgentResult:
         tidak_aktif = ("GALAT_RUNTIME", "Layanan agen belum berjalan atau sudah dihentikan.",
                        "Jalankan ulang aplikasi lalu coba lagi.")
         if self._keadaan != "berjalan":
@@ -703,7 +707,8 @@ class AgentRuntime:
             llm_pakai = llm or (buat_llm_demo() if self._mode == "demo" else self._llm_default)
             coro = agent_core.run_agent_async(
                 question, llm_pakai, mcp_client=self._klien, mcp_tools=self._tools, rag_fn=self._rag_fn,
-                history=history, prior_chunks=prior_chunks, on_event=pancar, cancel_event=cancel_event)
+                history=history, prior_chunks=prior_chunks, on_event=pancar, cancel_event=cancel_event,
+                jejak_log=self._jejak_log, sesi_id=sesi_id)
             future = asyncio.run_coroutine_threadsafe(coro, self._loop)
             self._future_aktif = future
             try:

@@ -344,6 +344,8 @@ def chat_handler(
         and "llm" in inspect.signature(runtime.ask).parameters
     ):
         ask_kwargs["llm"] = buat_llm_demo()
+    if "sesi_id" in inspect.signature(runtime.ask).parameters:
+        ask_kwargs["sesi_id"] = sesi_id_state
 
     def _worker() -> None:
         try:

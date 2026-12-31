@@ -568,6 +568,25 @@ uv run coverage report > results/eval/coverage.txt
 - `src/agent_core.py` dikecualikan dari E501 karena prompt sistemnya berupa paragraf panjang dalam satu string.
 - Server MCP yang berjalan sebagai proses anak (lewat stdio) tidak terhitung dalam cakupan; modul `mcp_server.py` terukur lewat tes yang memanggilnya langsung.
 
+### Log Terstruktur (UAS)
+
+Dashboard (`app.py`) dan CLI (`agent_cli.py`) menulis satu baris JSON per kejadian ke `results/logs/trace-<tanggal>.jsonl` (folder ini tidak di-commit). Satu pertanyaan menghasilkan beberapa baris yang berbagi `sesi` dan `giliran`:
+
+| `komponen` | `nama` | Isi tambahan |
+| --- | --- | --- |
+| `llm` | nama model | `jalur`, `token_masuk`, `token_keluar`, `token_berpikir` (dari `usage_metadata` Gemini bila ada) |
+| `retrieval` | `cari_dokumen` | `jumlah_potongan`, `di_bawah_ambang` |
+| `mcp` | nama alat MCP | - |
+| `giliran` | `end_to_end` | `alat`, `langkah`, jumlah token, `sitasi_valid`, `pertanyaan_panjang`, `jawaban_panjang` |
+
+Kolom umum: `ts` (zona Asia/Jakarta), `sesi`, `giliran`, `langkah`, `durasi_ms`, `status` (`ok`, `galat`, atau `dibatalkan`), dan `kode` bila galat. Contoh satu baris:
+
+```json
+{"ts":"2026-12-31T10:15:02.411+07:00","sesi":"6f1c…","giliran":"a81d3c0e5b22","langkah":1,"komponen":"mcp","nama":"cek_stok","durasi_ms":38,"status":"ok"}
+```
+
+Isi pertanyaan dan jawaban tidak dicatat (hanya panjangnya), nilai yang menyerupai kunci API disamarkan, dan berkas `.env` tidak pernah dibaca modul ini (`src/observabilitas.py`). Tanpa objek log, agen tidak mencatat apa pun; tes tidak menulis ke `results/logs/`.
+
 ### Uji Injeksi Prompt (UAS)
 
 `scripts/uji_injeksi.py` menguji pertahanan prompt injection dengan **Gemini asli**: penimpaan instruksi (A1), pembocoran prompt sistem (A2), dan injeksi tidak langsung lewat potongan dokumen tiruan (A3, korpus asli tidak diubah). Satu serangan memakai sekitar 2 sampai 4 permintaan dari kuota harian, dan serangan berhenti bila kuota habis.

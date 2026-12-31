@@ -196,6 +196,10 @@ class LLMResponse:
     raw_content: Optional[types.Content] = None
     thought: Optional[str] = None  # ringkasan penalaran model, bukan bagian jawaban
     jalur: Optional[str] = None    # "stream" atau "cadangan"; None bila memang tidak memakai stream
+    # Pemakaian token dari usage_metadata Gemini (dijumlahkan bila permintaan diulang); None bila tidak dilaporkan.
+    token_masuk: Optional[int] = None
+    token_keluar: Optional[int] = None
+    token_berpikir: Optional[int] = None
 
 
 class LLMClient(Protocol):
@@ -266,6 +270,23 @@ def baca_batas_chunk_pertama() -> float:
     return nilai
 
 
+def ringkas_pemakaian(usage: Any) -> Dict[str, Optional[int]]:
+    """Token dari usage_metadata Gemini: masuk (prompt), keluar (kandidat), dan berpikir. Kosong bila tidak ada."""
+    if usage is None:
+        return {}
+
+    def ambil(nama: str) -> Optional[int]:
+        nilai = getattr(usage, nama, None)
+        return nilai if isinstance(nilai, int) and not isinstance(nilai, bool) else None
+
+    return {"masuk": ambil("prompt_token_count"), "keluar": ambil("candidates_token_count"),
+            "berpikir": ambil("thoughts_token_count")}
+
+
+def _jumlah_token(a: Optional[int], b: Optional[int]) -> Optional[int]:
+    return None if a is None and b is None else (a or 0) + (b or 0)
+
+
 def baca_top_p() -> float:
     """Nilai GEMINI_TOP_P (0 sampai 1); kosong atau tidak sah berarti TOP_P_BAWAAN."""
     teks = (os.getenv("GEMINI_TOP_P") or "").strip()
@@ -299,6 +320,7 @@ class GeminiClient:
         self.mode_stream = baca_mode_stream()
         self.batas_chunk_pertama = baca_batas_chunk_pertama()
         self.jumlah_cadangan = 0  # berapa kali stream lambat dialihkan ke jalur tanpa stream
+        self._lokal = threading.local()  # pemakaian token stream terakhir milik thread pemanggil
         self._tidur_kata: Callable[[float], None] = time.sleep  # diganti pada pengujian
         self._client = genai.Client(
             api_key=key, http_options=types.HttpOptions(timeout=round(batas_waktu_detik * 1000)))
@@ -315,6 +337,7 @@ class GeminiClient:
         on_delta: Optional[Callable[[str], None]] = None,
         on_reset: Optional[Callable[[], None]] = None,
     ) -> LLMResponse:
+        total_token: Dict[str, Optional[int]] = {}
         for percobaan in range(BATAS_ULANG_PANGGILAN_BOCOR + 1):
             if should_stop is not None and should_stop():
                 raise GenerasiDibatalkan()
@@ -331,6 +354,7 @@ class GeminiClient:
             )
             jejak = {"delta": 0}  # banyaknya delta yang sudah dialirkan pada panggilan ini
             jalur = None
+            pemakaian: Dict[str, Optional[int]] = {}
             if on_delta is not None and self.mode_stream != "off":
                 def hitung_delta(teks: str) -> None:
                     jejak["delta"] += 1
@@ -342,6 +366,7 @@ class GeminiClient:
                         lambda: self._baca_stream(contents, config, hitung_delta, should_stop, batas),
                         should_stop, on_reset, jejak)
                     jalur = "stream"
+                    pemakaian = ringkas_pemakaian(getattr(self._lokal, "pemakaian", None))
                     raw_content = types.Content(role="model", parts=parts) if parts else None
                     calls = [
                         ToolCall(
@@ -357,6 +382,7 @@ class GeminiClient:
             if jalur != "stream":
                 response = self._dengan_ulang(
                     lambda: self._panggil_biasa(contents, config, should_stop), should_stop, on_reset, jejak)
+                pemakaian = ringkas_pemakaian(getattr(response, "usage_metadata", None))
                 raw_content = response.candidates[0].content if response.candidates else None
                 calls = [
                     ToolCall(
@@ -369,13 +395,15 @@ class GeminiClient:
                 parts = raw_content.parts if raw_content and raw_content.parts else []
                 alasan_selesai = response.candidates[0].finish_reason if response.candidates else None
             text = "".join(p.text for p in parts if p.text and not p.thought).strip()
+            total_token = {k: _jumlah_token(total_token.get(k), pemakaian.get(k)) for k in ("masuk", "keluar", "berpikir")}
             if not (tools and not calls and self._panggilan_bocor(alasan_selesai, text)):
                 break
         if on_delta is not None and jalur != "stream":
             self._alirkan_per_kata(text, on_delta, should_stop)
         thought = "\n".join(p.text.strip() for p in parts if p.text and p.thought)
         return LLMResponse(text=text or None, tool_calls=calls, raw_content=raw_content,
-                           thought=thought or None, jalur=jalur)
+                           thought=thought or None, jalur=jalur, token_masuk=total_token.get("masuk"),
+                           token_keluar=total_token.get("keluar"), token_berpikir=total_token.get("berpikir"))
 
     def _alirkan_per_kata(
         self, teks: str, on_delta: Callable[[str], None], should_stop: Optional[Callable[[], bool]]
@@ -483,6 +511,7 @@ class GeminiClient:
         ditutup oleh pekerjanya sendiri begitu server mengirim sesuatu atau batas permintaan habis.
         """
         antrean: "queue.Queue[Tuple[str, Any]]" = queue.Queue()
+        self._lokal.pemakaian = None
         buang = threading.Event()
         isi = list(contents)
 
@@ -522,6 +551,8 @@ class GeminiClient:
                     raise potongan
                 if chunk_pertama_ms is None:
                     chunk_pertama_ms = round((time.perf_counter() - mulai) * 1000)
+                if getattr(potongan, "usage_metadata", None) is not None:
+                    self._lokal.pemakaian = potongan.usage_metadata  # kumulatif; yang terakhir dipakai
                 kandidat = potongan.candidates[0] if potongan.candidates else None
                 if kandidat is None:
                     continue

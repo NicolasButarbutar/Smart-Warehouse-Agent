@@ -73,7 +73,7 @@ select = ["E", "F", "W", "I"]
 [tool.ruff.lint.isort]
 # Modul di src/ saling mengimpor sebagai top-level (from kb import config).
 known-first-party = ["agent_core", "agent_runtime", "agent_cli", "kb_tool", "llm_client", "mcp_server",
-                     "warehouse_db", "warehouse_search", "solver", "data_loader", "kb", "ui", "uji_injeksi",
+                     "warehouse_db", "warehouse_search", "observabilitas", "solver", "data_loader", "kb", "ui", "uji_injeksi",
                      "run_scenarios", "kb_helpers", "conftest", "test_app"]
 
 [tool.coverage.run]
