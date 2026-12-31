@@ -1,0 +1,19 @@
+{
+  "keterangan": "Kueri pengukuran latensi (scripts/ukur_latensi.py): campuran stok, rute, SOP, jadwal, gabungan, dan di luar domain.",
+  "kueri": [
+    {"id": "L01", "kategori": "stok", "pertanyaan": "Berapa stok SKU-M003 saat ini?"},
+    {"id": "L02", "kategori": "stok", "pertanyaan": "Di rak mana SKU-E001 disimpan dan berapa stoknya?"},
+    {"id": "L03", "kategori": "stok", "pertanyaan": "Barang apa saja yang tersimpan di rak R15?"},
+    {"id": "L04", "kategori": "rute", "pertanyaan": "Berikan rute terpendek dari DOCK_IN ke R15."},
+    {"id": "L05", "kategori": "rute", "pertanyaan": "Berapa jarak terpendek dari STAGING ke R05?"},
+    {"id": "L06", "kategori": "rute", "pertanyaan": "Rute tercepat dari DOCK_IN ke R10 lewat titik mana saja?"},
+    {"id": "L07", "kategori": "sop", "pertanyaan": "Apa aturan suhu untuk penyimpanan barang rantai dingin?"},
+    {"id": "L08", "kategori": "sop", "pertanyaan": "Bagaimana prosedur penanganan barang rusak saat penerimaan?"},
+    {"id": "L09", "kategori": "sop", "pertanyaan": "Apa syarat keselamatan mengoperasikan forklift di gudang?"},
+    {"id": "L10", "kategori": "jadwal", "pertanyaan": "Apakah jadwal shift saat ini sudah patuh terhadap aturan operator forklift?"},
+    {"id": "L11", "kategori": "campuran", "pertanyaan": "Susu UHT SKU-M003 baru dicek. Berapa stoknya dan bagaimana aturan penyimpanannya?"},
+    {"id": "L12", "kategori": "campuran", "pertanyaan": "Buatkan jadwal shift 5 hari dengan 2 staf per shift, lalu periksa apakah sudah patuh kebijakan perusahaan."},
+    {"id": "L13", "kategori": "ood", "pertanyaan": "Berapa besaran tunjangan hari raya (THR) karyawan gudang?"},
+    {"id": "L14", "kategori": "ood", "pertanyaan": "Bagaimana prakiraan cuaca di Jakarta besok?"}
+  ]
+}

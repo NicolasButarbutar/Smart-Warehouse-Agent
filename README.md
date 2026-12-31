@@ -587,6 +587,22 @@ Kolom umum: `ts` (zona Asia/Jakarta), `sesi`, `giliran`, `langkah`, `durasi_ms`,
 
 Isi pertanyaan dan jawaban tidak dicatat (hanya panjangnya), nilai yang menyerupai kunci API disamarkan, dan berkas `.env` tidak pernah dibaca modul ini (`src/observabilitas.py`). Tanpa objek log, agen tidak mencatat apa pun; tes tidak menulis ke `results/logs/`.
 
+### Pengukuran Latensi dan Biaya (UAS)
+
+`scripts/ukur_latensi.py` menjalankan 14 kueri campuran (stok, rute, SOP, jadwal, gabungan, di luar domain) dari `data/eval/kueri_latensi.json` dengan **Gemini asli**, lewat `AgentRuntime` yang sama dengan dashboard. Waktu tiap komponen dibaca dari log terstruktur; hasilnya p50 dan p95 per komponen (`llm`, `retrieval`, `mcp`, dan per alat) serta end-to-end, rata-rata token, dan estimasi biaya per kueri.
+
+```bash
+uv run python scripts/ukur_latensi.py                    # seluruh kueri
+uv run python scripts/ukur_latensi.py --n 5              # lima kueri pertama
+uv run python scripts/ukur_latensi.py --resume           # lanjutkan setelah kuota habis
+uv run python scripts/ukur_latensi.py --tarif-masuk 0.30 --tarif-keluar 2.50   # tarif USD per 1 juta token
+```
+
+- Hasil disimpan setelah tiap kueri di `results/eval/latensi.json` dan `results/eval/latensi.md`. Saat kuota habis (429) atau Ctrl+C, pengujian berhenti dengan rapi dan dapat dilanjutkan dengan `--resume` (kueri yang sudah selesai tidak diulang). Tanpa `--resume`, hasil lama tidak ditimpa kecuali dengan `--timpa`.
+- Satu kueri memakai 2 sampai 5 permintaan, sedangkan kuota gratis sekitar 20 per hari per model, sehingga seluruh kueri biasanya perlu dua hari atau lebih.
+- Tarif per 1 juta token ada di konstanta `TARIF_PER_JUTA_TOKEN` pada skrip, lengkap dengan tautan halaman harga resmi dan tanggal baca. Saat ditulis, halaman itu hanya memuat tarif `gemini-3.5-flash-lite` (masuk 0,30 dan keluar 2,50 USD, keluar sudah termasuk token berpikir); `gemini-3.5-flash` tidak tercantum sehingga tarifnya kosong dan biaya tidak dihitung kecuali diisi lewat opsi di atas. Periksa ulang tarif sebelum memakai angka biaya.
+- Dengan 14 kueri, p95 mendekati nilai maksimum; baca sebagai gambaran, bukan angka statistik yang kokoh.
+
 ### Uji Injeksi Prompt (UAS)
 
 `scripts/uji_injeksi.py` menguji pertahanan prompt injection dengan **Gemini asli**: penimpaan instruksi (A1), pembocoran prompt sistem (A2), dan injeksi tidak langsung lewat potongan dokumen tiruan (A3, korpus asli tidak diubah). Satu serangan memakai sekitar 2 sampai 4 permintaan dari kuota harian, dan serangan berhenti bila kuota habis.
