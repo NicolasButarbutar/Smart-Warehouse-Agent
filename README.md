@@ -580,7 +580,7 @@ uv run pytest tests -q --cov=src --durations=15
 uv run coverage report > results/eval/coverage.txt
 ```
 
-- Cakupan total `src/` saat ini **86%** (3676 pernyataan, 517 tidak tercakup; diukur pada 687 tes). Rincian per modul ada di `results/eval/coverage.txt`; modul Milestone 1-3 ikut dihitung, sedangkan folder `scripts/` tidak termasuk dalam pengukuran.
+- Cakupan total `src/` saat ini **86%** (3676 pernyataan, 521 tidak tercakup; diukur pada 717 tes). Rincian per modul ada di `results/eval/coverage.txt`; modul Milestone 1-3 ikut dihitung, sedangkan folder `scripts/` tidak termasuk dalam pengukuran.
 - Setiap tes dibatasi 60 detik (`pytest-timeout`, di `pyproject.toml`); tes yang menggantung gagal dengan jejak tumpukan semua thread, bukan menahan seluruh rangkaian. Batas ini tidak menolong bila komputer tertidur: pada laptop yang masuk **Modern Standby** (layar mati atau penutup ditutup) semua proses ditangguhkan, sehingga `pytest` tampak macet berpuluh menit padahal CPU nol dan durasi yang dilaporkannya hanya hitungan detik. Pada mesin pengembang, log Windows (`Get-WinEvent -LogName System`, peristiwa Kernel-Power 506 dan 507) menunjukkan standby berulang di rentang waktu tes yang "macet". Jaga komputer tetap menyala selama tes panjang (Pengaturan Daya, "Tidur: Tidak pernah" saat tersambung listrik).
 - Modul Milestone 1-3 (`warehouse_search.py`, `solver.py`, `data_loader.py`, `kb_pipeline.py`, `src/kb/`) tidak diubah dan dikecualikan dari lint lewat `pyproject.toml`. Bila disertakan, ada 14 temuan: 7 impor tak terpakai (F401), 5 urutan impor (I001), 1 `lambda` yang ditugaskan (E731), dan 1 baris terlalu panjang (E501).
 - `src/agent_core.py` dikecualikan dari E501 karena prompt sistemnya berupa paragraf panjang dalam satu string.
