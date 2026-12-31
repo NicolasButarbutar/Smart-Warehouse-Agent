@@ -405,6 +405,24 @@ class GeminiClient:
                            thought=thought or None, jalur=jalur, token_masuk=total_token.get("masuk"),
                            token_keluar=total_token.get("keluar"), token_berpikir=total_token.get("berpikir"))
 
+    def generate_json(
+        self, isi: str, system_instruction: str, skema: Dict[str, Any], *, temperature: float = 0.0,
+    ) -> Tuple[str, Dict[str, Optional[int]]]:
+        """Satu permintaan tanpa alat yang keluarannya dipaksa JSON sesuai `skema` (JSON Schema), dipakai juri
+        evaluasi. Mengembalikan (teks JSON, pemakaian token). Pengulangan galat jaringan dan klasifikasi galat
+        sama dengan generate; keluaran tetap perlu divalidasi pemanggil."""
+        berpikir = types.ThinkingConfig(include_thoughts=False, thinking_level=self.berpikir.thinking_level,
+                                        thinking_budget=self.berpikir.thinking_budget)
+        config = types.GenerateContentConfig(
+            system_instruction=system_instruction, temperature=temperature, top_p=self.top_p,
+            response_mime_type="application/json", response_json_schema=skema, thinking_config=berpikir)
+        contents = [types.Content(role="user", parts=[types.Part.from_text(text=isi)])]
+        response = self._dengan_ulang(lambda: self._panggil_biasa(contents, config, None), None, None, {"delta": 0})
+        kandidat = response.candidates[0] if response.candidates else None
+        bagian = kandidat.content.parts if kandidat and kandidat.content and kandidat.content.parts else []
+        teks = "".join(p.text for p in bagian if p.text and not p.thought).strip()
+        return teks, ringkas_pemakaian(getattr(response, "usage_metadata", None))
+
     def _alirkan_per_kata(
         self, teks: str, on_delta: Callable[[str], None], should_stop: Optional[Callable[[], bool]]
     ) -> None:
