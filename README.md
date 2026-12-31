@@ -390,6 +390,21 @@ Konfigurasi aktif basis pengetahuan disimpan pada `data/processed/kb_config.json
 - **Ambang relevansi (`tau`)**: **`0.46885`** (`0.4688519686460495` di `kb_config.json`), dikalibrasi pada kueri `dev` dengan syarat *false reject rate* `<= 0.10` (`false_reject_rate` `dev` = `0.0909`, `precision` `0.846`, `recall` `0.917`).
 - **Hasil `test` mode hybrid** (21 kueri dalam domain): **Hit@3 = `0.952`** (`0.9524`) dan **MRR = `0.808`** (`0.8075`).
 
+### Menambah Dokumen Baru
+
+Untuk menambahkan dokumen kebijakan, SOP, manual, atau regulasi baru ke basis pengetahuan:
+
+1. Letakkan berkas dokumen (`.pdf`, `.md`, atau `.txt`) di direktori `data/raw/corpus/`.
+2. Tambahkan entri metadata pada `data/raw/corpus/manifest.json` (mencakup `doc_id`, `judul`, `kategori`, `jenis`, serta informasi pelengkap seperti `file_sumber`, `departemen`, `pemilik`, `versi`, `tanggal_berlaku`, `level_akses`, dan `kata_kunci`).
+3. Bangun ulang indeks ChromaDB persisten dengan menjalankan:
+   ```bash
+   uv run python src/kb_pipeline.py ingest
+   ```
+
+> **Peringatan:**
+> - **Jangan menjalankan perintah `all`** (`uv run python src/kb_pipeline.py all`) kecuali memang ingin mengulang seluruh eksperimen, karena perintah tersebut akan menimpa `results/benchmark_results.json` beserta hasil benchmark M3.
+> - **Tinjau isi dokumen sebelum di-ingest**: potongan dokumen dimasukkan ke konteks model saat RAG berjalan, sehingga dokumen yang tidak tepercaya dapat memuat instruksi tersembunyi (*prompt injection* tidak langsung).
+
 ## Struktur Direktori
 
 ```text
