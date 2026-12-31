@@ -23,6 +23,9 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0.0",
+    "pytest-timeout>=2.3",
+    "pytest-cov>=5.0",
+    "ruff>=0.6",
 ]
 report = [
     "matplotlib>=3.8",
@@ -43,4 +46,14 @@ packages = ["src"]
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
+    "pytest-timeout>=2.3",
+    "pytest-cov>=5.0",
+    "ruff>=0.6",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Batas per tes: satu tes yang menggantung (thread, event loop, subprocess MCP) gagal dengan jejak tumpukan
+# semua thread, bukan menahan seluruh rangkaian. Windows tidak mendukung metode signal, jadi dipakai thread.
+timeout = 60
+timeout_method = "thread"
