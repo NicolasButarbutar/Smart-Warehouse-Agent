@@ -1,7 +1,7 @@
 [project]
 name = "smart-warehouse-agent"
-version = "0.3.0"
-description = "Smart Warehouse Management Agent - Milestone 3: Basis Pengetahuan Korpus Enterprise dan Vector Semantic Search (ChromaDB + Sentence-Transformers)"
+version = "0.4.0"
+description = "Smart Warehouse Management Agent - Milestone 4: Orkestrasi Agen Cerdas (LLM + RAG + MCP)"
 readme = "README.md"
 requires-python = ">=3.10,<3.14"
 authors = [

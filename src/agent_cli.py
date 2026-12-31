@@ -31,6 +31,7 @@ def format_transcript_md(result: AgentResult, max_obs_chars: int = 400) -> str:
         "# Transkrip Agen Smart Warehouse",
         "",
         f"- **Waktu**: {result.timestamp}",
+        f"- **Model**: {result.model or '-'}",
         f"- **Status Berhenti**: `{result.stopped_reason}`",
         f"- **Validasi Sitasi**: {'Lolos' if result.citations_valid else 'Gagal'}",
         "",

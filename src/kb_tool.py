@@ -35,7 +35,7 @@ def build_retriever(
     embedder: Any = None,
 ) -> Retriever:
     """Merakit Retriever dari kb_config.json dan ChromaDB."""
-    conf_path = config_path or cfg.CONFIG_PATH
+    conf_path = config_path or cfg.KB_CONFIG_PATH
     vs_dir = vectorstore_dir or cfg.VECTORSTORE_DIR
     coll_name = collection_name or cfg.COLLECTION_NAME
 

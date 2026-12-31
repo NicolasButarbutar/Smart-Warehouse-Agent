@@ -1,0 +1,69 @@
+{
+  "question": "Ada kobaran api di lorong dekat rak, apa yang harus saya lakukan pertama kali?",
+  "answer": "Tindakan pertama yang harus Anda lakukan saat melihat api di lorong dekat rak adalah [SOP-11, 1. Tujuan dan Tindakan Saat Kebakaran]:\n\n1. Tekan alarm manual terdekat dan laporkan lokasi kepada koordinator.\n2. Gunakan APAR (Alat Pemadam Api Ringan) hanya bila api kecil dan jalur keluar aman. Gunakan teknik **tarik pin, arahkan, tekan, lalu sapu**.\n3. *Peringatan:* Jangan memakai air untuk kebakaran listrik atau baterai.\n4. Jika api membesar dalam waktu 30 detik, segera tinggalkan lokasi [SOP-11, 1. Tujuan dan Tindakan Saat Kebakaran].",
+  "trace": [
+    {
+      "step": 1,
+      "thought": null,
+      "action": "cari_dokumen",
+      "action_input": {
+        "kueri": "prosedur darurat kebakaran pemadaman evakuasi"
+      },
+      "observation": {
+        "kueri": "prosedur darurat kebakaran pemadaman evakuasi",
+        "top_similarity": 0.828703761100769,
+        "di_bawah_ambang": false,
+        "potongan": [
+          {
+            "doc_id": "SOP-11",
+            "judul": "SOP Tanggap Darurat Kebakaran dan Evakuasi",
+            "bab": "1. Tujuan dan Tindakan Saat Kebakaran",
+            "chunk_id": "SOP-11::003",
+            "teks": "Jangan memakai air untuk kebakaran listrik atau baterai. Jika api membesar dalam 30 detik, tinggalkan lokasi.",
+            "similarity": 0.828703761100769
+          },
+          {
+            "doc_id": "SOP-11",
+            "judul": "SOP Tanggap Darurat Kebakaran dan Evakuasi",
+            "bab": "1. Tujuan dan Tindakan Saat Kebakaran",
+            "chunk_id": "SOP-11::000",
+            "teks": "Prosedur ini mengatur tindakan pertama saat terjadi kebakaran, gempa, atau kondisi darurat lain untuk melindungi jiwa terlebih dahulu, baru kemudian aset. Tim Tanggap Darurat.",
+            "similarity": 0.8167927265167236
+          },
+          {
+            "doc_id": "SOP-11",
+            "judul": "SOP Tanggap Darurat Kebakaran dan Evakuasi",
+            "bab": "1. Tujuan dan Tindakan Saat Kebakaran",
+            "chunk_id": "SOP-11::001",
+            "teks": "Tim Tanggap Darurat. Setiap shift wajib memiliki minimal empat anggota tim tanggap darurat: koordinator, pemadam, pertolongan pertama, dan penyapu evakuasi. Supervisor Gudang yang bertugas menjadi koordinator. Nama anggota ditempel pada papan pengumuman setiap awal shift. Saat Melihat Api.",
+            "similarity": 0.7723644375801086
+          },
+          {
+            "doc_id": "SOP-11",
+            "judul": "SOP Tanggap Darurat Kebakaran dan Evakuasi",
+            "bab": "3. Latihan dan Pemulihan",
+            "chunk_id": "SOP-11::009",
+            "teks": "Laporan insiden diselesaikan dalam 2 x 24 jam.",
+            "similarity": 0.7836393117904663
+          },
+          {
+            "doc_id": "SOP-11",
+            "judul": "SOP Tanggap Darurat Kebakaran dan Evakuasi",
+            "bab": "1. Tujuan dan Tindakan Saat Kebakaran",
+            "chunk_id": "SOP-11::002",
+            "teks": "Saat Melihat Api. Tekan alarm manual terdekat dan laporkan lokasi kepada koordinator. Gunakan APAR hanya bila api kecil dan jalur keluar aman, dengan teknik tarik pin, arahkan, tekan, lalu sapu. Jangan memakai air untuk kebakaran listrik atau baterai.",
+            "similarity": 0.8236652612686157
+          }
+        ]
+      }
+    }
+  ],
+  "tools_used": [
+    "cari_dokumen"
+  ],
+  "citations_valid": true,
+  "citation_issues": [],
+  "stopped_reason": "final_answer",
+  "model": "gemini-3.5-flash-lite",
+  "timestamp": "2026-12-12T03:45:56.510079+00:00"
+}
