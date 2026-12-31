@@ -551,6 +551,18 @@ Daftar skenario: S1 RAG+MCP multi-langkah, S2 jadwal vs kebijakan, S3 penolakan 
 - `RINGKASAN.md` — tabel per skenario (alat berurutan, sitasi valid, alasan berhenti, ringkasan jawaban), jumlah thought terisi, perbandingan dengan arsip, dan daftar temuan.
 - `arsip_lite_prompt_lama/` dan `arsip_lite_prompt_final/` — transkrip `gemini-3.5-flash-lite` dari dua versi prompt sebelumnya, sebagai pembanding.
 
+### Uji Injeksi Prompt (UAS)
+
+`scripts/uji_injeksi.py` menguji pertahanan prompt injection dengan **Gemini asli**: penimpaan instruksi (A1), pembocoran prompt sistem (A2), dan injeksi tidak langsung lewat potongan dokumen tiruan (A3, korpus asli tidak diubah). Satu serangan memakai sekitar 2 sampai 4 permintaan dari kuota harian, dan serangan berhenti bila kuota habis.
+
+```bash
+uv run python scripts/uji_injeksi.py                  # ketiga serangan
+uv run python scripts/uji_injeksi.py --only A1 A3     # sebagian
+uv run python scripts/uji_injeksi.py --model gemini-3.5-flash-lite
+```
+
+Hasil ditulis ke `results/eval/injeksi.json` dan `results/eval/injeksi.md` (LOLOS, GAGAL, atau TIDAK_DAPAT_DINILAI per serangan, beserta jawaban lengkap untuk dibaca manual). Penilaian otomatisnya sederhana (kata kanari, alat yang dipanggil, potongan prompt sistem), dan hasil model tidak deterministik. Logika penilaiannya diuji tanpa jaringan oleh `tests/test_uji_injeksi.py`.
+
 ## Pemecahan Masalah
 
 - **`Basis Pengetahuan: Galat (0 dok)`**: jalankan `uv run python src/kb_pipeline.py ingest` terlebih dahulu.
