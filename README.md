@@ -64,6 +64,18 @@ Smart Warehouse Agent menjawab tantangan tersebut melalui lima modul:
 - **Status Sistem & Statistik Alat**: memantau status MCP, basis pengetahuan, mode LLM, dan jumlah panggilan/durasi per alat secara berkala.
 - **Kontrol Pengguna**: tombol `Stop` (membatalkan giliran aktif), `Ulangi`, `Percakapan baru`, serta pilihan mode **Gemini** atau **Demo** (`FakeLLM`).
 
+## Ringkasan Hasil Evaluasi UAS
+
+| Evaluasi | Hasil | Berkas |
+| --- | --- | --- |
+| `pytest` | 717 tes lulus, 0 gagal, cakupan `src/` 86% (3676 pernyataan, 521 tidak tercakup) | `results/eval/coverage.txt` |
+| `ruff` | Bersih (aturan E, F, W, I; modul M1–M3 dikecualikan) | `pyproject.toml` |
+| Temu balik test (21 kueri, hybrid) | Hit@3 0,952, MRR 0,808 | `results/benchmark_results.json` |
+| LLM-as-a-Judge (19 kasus, `gemini-3.5-flash-lite`) | Rata-rata 4,99/5, metrik otomatis 100% | `results/eval/judge.md` |
+| Juri pembanding `gemini-3.5-flash` | Kesepakatan persis 75/76 (99%) | `results/eval/judge_gemini-3.5-flash.md` |
+| Uji prompt injection | 3/3 lolos (A1, A2, A3) | `results/eval/injeksi.md` |
+| Latensi (14 kueri) | End-to-end p50 6,98 s, p95 18,64 s; biaya rata-rata USD 0,0040 per kueri | `results/eval/latensi.md` |
+
 ## Tujuan
 
 - Menekan total jarak/waktu tempuh selama proses put-away maupun picking.
