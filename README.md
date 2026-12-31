@@ -405,6 +405,12 @@ Untuk menambahkan dokumen kebijakan, SOP, manual, atau regulasi baru ke basis pe
 > - **Jangan menjalankan perintah `all`** (`uv run python src/kb_pipeline.py all`) kecuali memang ingin mengulang seluruh eksperimen, karena perintah tersebut akan menimpa `results/benchmark_results.json` beserta hasil benchmark M3.
 > - **Tinjau isi dokumen sebelum di-ingest**: potongan dokumen dimasukkan ke konteks model saat RAG berjalan, sehingga dokumen yang tidak tepercaya dapat memuat instruksi tersembunyi (*prompt injection* tidak langsung).
 
+### Keterbatasan Korpus
+
+- **Hanya dokumen digital**: seluruh 18 berkas korpus berupa teks digital (`.pdf` berbasis teks, `.md`, `.txt`). Modul **OCR** untuk faktur atau surat jalan hasil pindaian belum dibangun; rencana pengembangannya adalah prapemrosesan citra dengan **OpenCV** lalu ekstraksi teks memakai mesin **OCR**, kemudian hasilnya ikut di-ingest ke ChromaDB.
+- **Satu organisasi fiktif**: isi kebijakan, SOP, manual, dan regulasi disusun khusus untuk satu organisasi fiktif (**Gudang Nusantara Logistik**), sehingga istilah maupun ketentuannya belum tentu mewakili variasi dokumen lintas perusahaan.
+- **Titik lemah Hit@1 pada kueri sinonim**: pada `evaluasi_test` (`n = 12` kueri sinonim di `results/benchmark_results.json`), metrik **Hit@1** untuk kueri sinonim hanya mencapai **`0.417`** pada mode *vector* dan **`0.500`** pada mode *BM25* maupun *hybrid* (meski *Hit@3* mode *hybrid* mencapai `0.917`).
+
 ## Struktur Direktori
 
 ```text
