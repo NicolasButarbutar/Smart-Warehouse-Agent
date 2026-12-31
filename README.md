@@ -586,7 +586,7 @@ Kolom umum: `ts` (zona Asia/Jakarta), `sesi`, `giliran`, `langkah`, `durasi_ms`,
 {"ts":"2026-12-31T10:15:02.411+07:00","sesi":"6f1c…","giliran":"a81d3c0e5b22","langkah":1,"komponen":"mcp","nama":"cek_stok","durasi_ms":38,"status":"ok"}
 ```
 
-Isi pertanyaan dan jawaban tidak dicatat (hanya panjangnya), nilai yang menyerupai kunci API disamarkan, dan berkas `.env` tidak pernah dibaca modul ini (`src/observabilitas.py`). Tanpa objek log, agen tidak mencatat apa pun; tes tidak menulis ke `results/logs/`.
+Isi pertanyaan dan jawaban tidak dicatat (hanya panjangnya), nilai yang menyerupai kunci API disamarkan, dan berkas `.env` tidak pernah dibaca modul ini (`src/observabilitas.py`). Tanpa objek log, agen tidak mencatat apa pun; tes tidak menulis ke `results/logs/`. Contoh nyata satu giliran (`ukur-L04`) tersedia di `results/eval/contoh-trace.jsonl` (folder `results/logs/` tetap tidak di-commit).
 
 ### Pengukuran Latensi dan Biaya (UAS)
 
