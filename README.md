@@ -380,6 +380,16 @@ Evaluasi temu balik menggunakan berkas `data/benchmark/queries.json` yang berisi
 - **Himpunan `dev` (34 kueri)**: 4 kueri `literal`, 13 kueri `sinonim`, 5 kueri `ambigu`, dan 12 kueri di luar domain (`ood`). Digunakan untuk **memilih model embedding, konfigurasi chunking, dan mengkalibrasi ambang relevansi** (`tau`).
 - **Himpunan `test` (33 kueri)**: **4 kueri `literal`**, **12 kueri `sinonim`**, **5 kueri `ambigu`**, dan **12 kueri di luar domain (`ood`)** (21 kueri dalam domain dan 12 kueri di luar domain). Digunakan khusus untuk **evaluasi akhir terpisah** guna mengukur generalisasi sistem tanpa bias pemilihan parameter.
 
+### Konfigurasi Chunking dan Ambang
+
+Konfigurasi aktif basis pengetahuan disimpan pada `data/processed/kb_config.json` dan diturunkan dari eksperimen benchmark pada `results/benchmark_results.json`:
+
+- **Model embedding**: `sentence-transformers/paraphrase-multilingual-mpnet-base-v2` (768 dimensi, panjang sekuens maksimum 128 token), dipilih berdasarkan aturan seleksi *rata-rata MRR, Answer@3, dan AUC out-of-domain pada kueri `dev`* (skor seleksi `0.902`).
+- **Ukuran chunk dan overlap**: **40 kata** dengan **overlap 8 kata** (rasio `0.2`), menghasilkan **245 potongan** (`245` vektor di ChromaDB, `0.0%` token terpotong model, dan `100.0%` akhir kalimat utuh).
+- **Alasan pemilihan chunking**: aturan seleksi mensyaratkan persentase token terpotong model `<= 5.0%`, kemudian mengurutkan berdasarkan **MRR**, `Answer@3`, `AUC`, dan jumlah potongan tersedikit pada kueri `dev`. Konfigurasi `40/8` tidak mengalami pemotongan token (`0.0%`) dan meraih **MRR `dev` tertinggi sebesar `0.947`** (`0.9470`, dengan `Answer@3 = 0.864` dan `AUC OOD = 0.966`).
+- **Ambang relevansi (`tau`)**: **`0.46885`** (`0.4688519686460495` di `kb_config.json`), dikalibrasi pada kueri `dev` dengan syarat *false reject rate* `<= 0.10` (`false_reject_rate` `dev` = `0.0909`, `precision` `0.846`, `recall` `0.917`).
+- **Hasil `test` mode hybrid** (21 kueri dalam domain): **Hit@3 = `0.952`** (`0.9524`) dan **MRR = `0.808`** (`0.8075`).
+
 ## Struktur Direktori
 
 ```text
