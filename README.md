@@ -76,6 +76,11 @@ Smart Warehouse Agent menjawab tantangan tersebut melalui lima modul:
 | Uji prompt injection | 3/3 lolos (A1, A2, A3) | `results/eval/injeksi.md` |
 | Latensi (14 kueri) | End-to-end p50 6,98 s, p95 18,64 s; biaya rata-rata USD 0,0040 per kueri | `results/eval/latensi.md` |
 
+Catatan keterbatasan:
+- Skor juri mendekati plafon (4,99/5) dan kedua juri berasal dari keluarga model yang sama (Gemini), sehingga berisiko bias keluarga model yang sama.
+- Jumlah sampel evaluasi masih kecil (19 kasus juri, 14 kueri latensi, 3 kasus injeksi) dan dijalankan satu kali jalan.
+- Modul OCR untuk dokumen pindaian/gambar belum dibangun.
+
 ## Tujuan
 
 - Menekan total jarak/waktu tempuh selama proses put-away maupun picking.
