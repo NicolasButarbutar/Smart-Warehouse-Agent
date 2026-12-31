@@ -348,6 +348,31 @@ sequenceDiagram
 | **M5** | Dashboard Web, Pengujian & Evaluasi | Dashboard Gradio dengan streaming, multi-turn, jejak berpikir, sitasi interaktif, status sistem, penanganan galat, pengujian otomatis, dan laporan `Grup19-Tugas05.pdf`. | ✅ Selesai |
 | **UAS** | Proyek Akhir: Laporan Teknis Final, Live Demo & Oral Defense | Guardrail prompt injection, log terstruktur, ruff dan cakupan 86%, uji injeksi 3/3, pengukuran latensi dan biaya, LLM-as-a-Judge dan juri pembanding, 717 tes pytest, serta Laporan Teknis Final. | ✅ Selesai |
 
+## Korpus dan Basis Pengetahuan
+
+Korpus basis pengetahuan dibangun khusus untuk gudang fiktif **Gudang Nusantara Logistik** di direktori `data/raw/corpus/` dengan metadata terpusat pada `data/raw/corpus/manifest.json`. Seluruh korpus terdiri atas **18 dokumen** operasional (11 SOP, 5 Kebijakan, 1 Manual, dan 1 Regulasi) dalam format **PDF** (4 berkas), **Markdown** (10 berkas), dan **TXT** (4 berkas):
+
+| doc_id | Judul | Kategori | Jenis | Format |
+| --- | --- | --- | --- | --- |
+| `SOP-01` | SOP Penerimaan Barang Masuk (Inbound) | Inbound | SOP | MD |
+| `SOP-02` | SOP Put-Away dan Slotting Barang | Penyimpanan | SOP | MD |
+| `SOP-03` | SOP Picking dan Packing Pesanan | Outbound | SOP | TXT |
+| `SOP-04` | SOP Pengiriman Keluar dan Serah Terima Kurir | Outbound | SOP | MD |
+| `SOP-05` | SOP Penyimpanan Rantai Dingin (Cold Storage) | Rantai Dingin | SOP | PDF |
+| `SOP-06` | SOP FEFO dan Pengendalian Barang Kedaluwarsa | Rantai Dingin | SOP | MD |
+| `SOP-07` | SOP Penanganan Barang Fragile dan Oversize | Penyimpanan | SOP | MD |
+| `SOP-08` | SOP Stock Opname dan Penyelesaian Selisih Stok | Inventori | SOP | TXT |
+| `SOP-09` | SOP Retur Barang dan Zona Karantina | Inbound | SOP | MD |
+| `SOP-10` | SOP Pengoperasian Forklift dan AGV | Keselamatan | SOP | PDF |
+| `SOP-11` | SOP Tanggap Darurat Kebakaran dan Evakuasi | Keselamatan | SOP | MD |
+| `KEB-01` | Kebijakan Penjadwalan Shift dan Waktu Kerja | SDM | Kebijakan | PDF |
+| `KEB-02` | Kebijakan Lembur, Cuti, dan Tukar Shift | SDM | Kebijakan | MD |
+| `KEB-03` | Kebijakan Keselamatan, Kesehatan Kerja, dan APD | Keselamatan | Kebijakan | MD |
+| `KEB-04` | Kebijakan Keamanan Akses Gudang dan Data WMS | Keamanan | Kebijakan | TXT |
+| `KEB-05` | Kebijakan Mutu Layanan dan Indikator Kinerja Gudang | Mutu Layanan | Kebijakan | MD |
+| `MAN-01` | Manual Penggunaan WMS dan Perangkat Genggam | Sistem | Manual | TXT |
+| `REG-01` | Ringkasan Regulasi Ketenagakerjaan dan K3 untuk Operasi Gudang | Regulasi | Regulasi | PDF |
+
 ## Struktur Direktori
 
 ```text
