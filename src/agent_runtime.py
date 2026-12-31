@@ -92,12 +92,13 @@ def _giliran_terakhir(contents: Sequence[Any]) -> Tuple[str, List[Tuple[str, Dic
             break
     if indeks is None:
         return "", []
-    pertanyaan = " ".join(p.text for p in contents[indeks].parts if p.text)
+    pertanyaan = agent_core.buka_input_pengguna(" ".join(p.text for p in contents[indeks].parts if p.text))
     panggilan = [p.function_call for c in contents[indeks + 1:] if c.role == "model"
                  for p in c.parts if p.function_call]
     respons = [p.function_response for c in contents[indeks + 1:] if c.role == "user"
                for p in c.parts if p.function_response]
-    return pertanyaan, [(f.name, dict(f.args or {}), dict(r.response or {})) for f, r in zip(panggilan, respons)]
+    return pertanyaan, [(f.name, dict(f.args or {}), agent_core.buka_hasil_cari_dokumen(dict(r.response or {})))
+                        for f, r in zip(panggilan, respons)]
 
 
 _KATA_RUJUKAN = re.compile(r"\b(itu|tersebut|barang\s+ini)\b", re.IGNORECASE)
