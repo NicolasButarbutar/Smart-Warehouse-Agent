@@ -543,3 +543,28 @@ def test_shutdown_saat_masih_memuat_tidak_menggantung(buat, dunia):
     rt.shutdown()
     assert time.perf_counter() - t0 < 5  # sebelumnya tertutup oleh batas join; kini harus segera
     assert rt.status()["runtime"]["status"] == "berhenti"
+
+
+# --- log jejak ------------------------------------------------------------------------------------
+
+def test_runtime_mencatat_log_jejak_dengan_id_sesi_dari_pemanggil(buat, tmp_path):
+    from observabilitas import JejakLog
+
+    rekaman: List[Dict[str, Any]] = []
+    rt = buat(jejak_log=JejakLog(tmp_path / "log", pendengar=rekaman.append))
+    rt.start()
+    rt.ask("Q1", llm=_pakai_stok("SKU-001"), sesi_id="sesi-A")
+    rt.ask("Q2", llm=_jawab(), sesi_id="sesi-B")
+    per_sesi = {s: [r for r in rekaman if r["sesi"] == s] for s in ("sesi-A", "sesi-B")}
+    assert [r["komponen"] for r in per_sesi["sesi-A"]] == ["llm", "mcp", "llm", "giliran"]
+    assert [r["komponen"] for r in per_sesi["sesi-B"]] == ["llm", "giliran"]
+    assert len({r["giliran"] for r in per_sesi["sesi-A"]}) == 1 and len(rekaman) == 6
+    assert next(tmp_path.joinpath("log").glob("trace-*.jsonl")).read_text(encoding="utf-8").count("\n") == 6
+
+
+def test_runtime_tanpa_jejak_log_tidak_menulis_apa_pun(buat, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    rt = buat()
+    rt.start()
+    assert rt.ask("Q", llm=_jawab()).stopped_reason == "final_answer"
+    assert not (tmp_path / "results").exists()

@@ -13,9 +13,9 @@ from fastmcp import FastMCP
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-import agent_cli
-import agent_core
-from llm_client import FakeLLM, LLMResponse, ToolCall
+import agent_cli  # noqa: E402
+import agent_core  # noqa: E402
+from llm_client import FakeLLM, LLMResponse, ToolCall  # noqa: E402
 
 
 def _make_test_mcp() -> FastMCP:

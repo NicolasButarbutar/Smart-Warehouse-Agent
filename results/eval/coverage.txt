@@ -1,0 +1,32 @@
+Name                      Stmts   Miss  Cover
+---------------------------------------------
+src\agent_cli.py             81     34    58%
+src\agent_core.py           489      4    99%
+src\agent_runtime.py        503     63    87%
+src\data_loader.py           57     17    70%
+src\kb\benchmark.py         233    174    25%
+src\kb\chunking.py          102      6    94%
+src\kb\config.py             33      1    97%
+src\kb\embeddings.py         19     19     0%
+src\kb\evaluate.py           74      3    96%
+src\kb\ingest.py             42      0   100%
+src\kb\lexical.py            43      0   100%
+src\kb\preprocess.py        107      2    98%
+src\kb\retriever.py          42      0   100%
+src\kb\vector_store.py       98      7    93%
+src\kb_pipeline.py           89     89     0%
+src\kb_tool.py               43      5    88%
+src\llm_client.py           390      5    99%
+src\mcp_server.py           268     11    96%
+src\observabilitas.py        60      2    97%
+src\solver.py               205     10    95%
+src\ui\__init__.py            2      0   100%
+src\ui\app_builder.py       308     42    86%
+src\ui\formatters.py        203      3    99%
+src\ui\tema.py               26      0   100%
+src\warehouse_db.py          66      9    86%
+src\warehouse_search.py      93     15    84%
+---------------------------------------------
+TOTAL                      3676    521    86%
+
+1 empty file skipped.

@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from agent_runtime import AgentRuntime
 from llm_client import pasang_log_terminal
+from observabilitas import JejakLog
 from ui.app_builder import APP_CSS, APP_JS, build_blocks
 from ui.tema import buat_tema
 
@@ -24,7 +25,7 @@ def main() -> int:
     args = parser.parse_args()
     pasang_log_terminal()
 
-    runtime = AgentRuntime(mode="demo" if args.demo else None)
+    runtime = AgentRuntime(mode="demo" if args.demo else None, jejak_log=JejakLog())
     runtime.start(tunggu=False)
     atexit.register(runtime.shutdown)
 

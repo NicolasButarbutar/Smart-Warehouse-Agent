@@ -152,7 +152,12 @@ def test_riwayat_dikirim_ke_model_sebelum_pertanyaan_baru():
         {"role": "user", "content": ["bukan", "teks"]},
     ]
     agent_core.run_agent("Q2", FakeLLM(skrip), mcp_target=_mcp(), rag_fn=_rag_terlarang, history=riwayat)
-    assert _teks_dan_peran(ditangkap["contents"]) == [("user", "Q1"), ("model", "A1 [SOP-03, Bab 2]"), ("user", "Q2")]
+    # pesan pengguna dikirim ke model di dalam pembatas (lihat bungkus_input_pengguna); jawaban model tidak
+    assert _teks_dan_peran(ditangkap["contents"]) == [
+        ("user", agent_core.bungkus_input_pengguna("Q1")),
+        ("model", "A1 [SOP-03, Bab 2]"),
+        ("user", agent_core.bungkus_input_pengguna("Q2")),
+    ]
     assert "RIWAYAT PERCAKAPAN" in ditangkap["system"]
 
 
@@ -164,7 +169,7 @@ def test_tanpa_riwayat_prompt_dan_percakapan_seperti_semula():
         return LLMResponse(text="Ok.")
 
     agent_core.run_agent("Q", FakeLLM(skrip), mcp_target=_mcp(), rag_fn=_rag_terlarang)
-    assert _teks_dan_peran(ditangkap["contents"]) == [("user", "Q")]
+    assert _teks_dan_peran(ditangkap["contents"]) == [("user", agent_core.bungkus_input_pengguna("Q"))]
     assert ditangkap["system"] == agent_core.build_system_prompt()
     assert "RIWAYAT PERCAKAPAN" not in ditangkap["system"]
 

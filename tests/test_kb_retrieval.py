@@ -11,8 +11,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from kb.evaluate import (answer_rank, calibrate_threshold, doc_ranking, evaluate_query, first_relevant_rank,  # noqa: E402
-                         lexical_overlap, rejection_metrics, roc_auc, summarize, wilson_interval)
+from kb.evaluate import (  # noqa: E402
+    answer_rank,
+    calibrate_threshold,
+    doc_ranking,
+    evaluate_query,
+    first_relevant_rank,
+    lexical_overlap,
+    rejection_metrics,
+    roc_auc,
+    summarize,
+    wilson_interval,
+)
 from kb.ingest import METADATA_FIELDS, build_chunks, build_records  # noqa: E402
 from kb.lexical import BM25Index, tokenize  # noqa: E402
 from kb.preprocess import load_corpus  # noqa: E402

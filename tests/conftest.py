@@ -21,6 +21,7 @@ VARIABEL_PENGATURAN = (
     "GEMINI_API_KEY",  # tanpa kunci asli, tes tidak mungkin memanggil Gemini sungguhan
     "GEMINI_MODEL",
     "GEMINI_STREAM",
+    "GEMINI_TOP_P",
     "GEMINI_BATAS_CHUNK_PERTAMA_DETIK",
     "GEMINI_THINKING_LEVEL",
     "GEMINI_THINKING_BUDGET",

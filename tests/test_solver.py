@@ -21,15 +21,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import pytest
+
 from solver import (
+    SHIFT_HOURS,
     ShiftSlot,
     ShiftType,
     WarehouseCSP,
     build_shift_scheduling_csp,
     sensitivity_analysis,
-    SHIFT_HOURS,
 )
-
 
 # ===========================================================================
 # Fixture umum

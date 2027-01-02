@@ -175,6 +175,7 @@ def test_stream_panggilan_bocor_diulang_dan_memanggil_on_reset():
 
 def test_stream_berhenti_saat_diminta_dan_melempar_dibatalkan():
     import pytest as _pytest
+
     from llm_client import GenerasiDibatalkan
 
     ditutup = []
@@ -209,6 +210,7 @@ def test_tanpa_on_delta_tetap_memakai_generate_content_biasa():
 
 def test_fakellm_meniru_streaming_dan_menghormati_pembatalan():
     import pytest as _pytest
+
     from llm_client import FakeLLM, GenerasiDibatalkan, LLMResponse
 
     delta = []
@@ -526,6 +528,48 @@ def test_model_gemini_2_memakai_anggaran_bukan_tingkat(monkeypatch):
     assert cfg.thinking_budget == 512 and cfg.thinking_level is None
 
 
+# --- parameter decoding ----------------------------------------------------
+
+
+def _config_terkirim(klien):
+    """Config yang benar-benar diteruskan ke generate_content pada satu panggilan."""
+    terkirim = []
+
+    def panggil(**kw):
+        terkirim.append(kw["config"])
+        return _balasan("ok")
+
+    klien._client.models.generate_content = panggil
+    klien.generate([], [], "sistem")
+    return terkirim[0]
+
+
+def test_top_p_bawaan_095_dan_temperature_tetap_nol():
+    cfg = _config_terkirim(GeminiClient(api_key="kunci-uji"))
+    assert cfg.top_p == 0.95 == llm_client.TOP_P_BAWAAN
+    assert cfg.temperature == 0.0
+
+
+@pytest.mark.parametrize("env,diharapkan", [
+    ("0.5", 0.5), (" 1 ", 1.0), ("0", 0.0),
+    ("", 0.95), ("tinggi", 0.95), ("1.5", 0.95), ("-0.1", 0.95), ("nan", 0.95),
+])
+def test_top_p_dari_env_dan_nilai_tidak_sah_kembali_ke_bawaan(monkeypatch, env, diharapkan):
+    monkeypatch.setenv("GEMINI_TOP_P", env)
+    klien = GeminiClient(api_key="kunci-uji")
+    assert klien.top_p == diharapkan
+    assert _config_terkirim(klien).top_p == diharapkan
+
+
+def test_top_p_ikut_terkirim_pada_percobaan_ulang_panggilan_bocor(monkeypatch):
+    monkeypatch.setenv("GEMINI_TOP_P", "0.8")
+    klien, panggilan = _klien_berurutan(BOCOR, BAIK)
+    _panggil(klien)
+    konfig = [p["generationConfig"] for p in panggilan]
+    assert [k["topP"] for k in konfig] == [0.8, 0.8]
+    assert [k["temperature"] for k in konfig] == [0.0, llm_client.SUHU_ULANG]
+
+
 # --- log durasi permintaan -------------------------------------------------
 
 
@@ -562,3 +606,73 @@ def test_log_terminal_dipasang_sekali_dengan_awalan_swa(capsys):
         llm_client.log.handlers[:] = lama[0]
         llm_client.log.setLevel(lama[1])
         llm_client.log.propagate = lama[2]
+
+
+# --- pemakaian token dari usage_metadata ---------------------------------------------------------
+
+PEMAKAIAN = {"promptTokenCount": 120, "candidatesTokenCount": 30, "thoughtsTokenCount": 45, "totalTokenCount": 195}
+
+
+def test_token_dibaca_dari_usage_metadata_jalur_biasa():
+    klien, _ = _klien_berurutan({"content": {"role": "model", "parts": [{"text": "ok"}]}})
+    klien._client._api_client.request = lambda method, path, body, http_options=None: types.HttpResponse(
+        headers={}, body=json.dumps({"candidates": [{"content": {"role": "model", "parts": [{"text": "ok"}]}}],
+                                     "usageMetadata": PEMAKAIAN}))
+    hasil = _panggil(klien)
+    assert (hasil.token_masuk, hasil.token_keluar, hasil.token_berpikir) == (120, 30, 45)
+
+
+def test_token_dijumlahkan_bila_panggilan_bocor_diulang():
+    def balasan(isi):
+        return {"candidates": [isi], "usageMetadata": PEMAKAIAN}
+
+    klien = GeminiClient(api_key="kunci-uji")
+    urutan = iter([balasan(BOCOR), balasan(BAIK)])
+    klien._client._api_client.request = lambda method, path, body, http_options=None: types.HttpResponse(
+        headers={}, body=json.dumps(next(urutan)))
+    hasil = _panggil(klien)
+    assert [c.name for c in hasil.tool_calls] == ["cari_dokumen"]
+    assert (hasil.token_masuk, hasil.token_keluar, hasil.token_berpikir) == (240, 60, 90)
+
+
+def test_token_kosong_bila_gemini_tidak_melaporkan_pemakaian():
+    klien, _ = _klien_tiruan([{"text": "ok"}])
+    hasil = _panggil(klien)
+    assert (hasil.token_masuk, hasil.token_keluar, hasil.token_berpikir) == (None, None, None)
+
+
+def test_token_dibaca_dari_chunk_terakhir_pada_jalur_stream():
+    akhir = _chunk(types.Part(text="selesai."))
+    akhir.usage_metadata = types.GenerateContentResponseUsageMetadata(
+        prompt_token_count=200, candidates_token_count=40, thoughts_token_count=7)
+    tengah = _chunk(types.Part(text="Halo "))
+    tengah.usage_metadata = types.GenerateContentResponseUsageMetadata(prompt_token_count=200, candidates_token_count=5)
+    klien = _klien_stream([tengah, akhir])
+    hasil = klien.generate([], [], "sistem", on_delta=lambda _t: None)
+    assert (hasil.token_masuk, hasil.token_keluar, hasil.token_berpikir) == (200, 40, 7)
+    assert hasil.text == "Halo selesai." and hasil.jalur == "stream"
+
+
+# --- keluaran JSON bersekema (juri evaluasi) -----------------------------------------------------------------
+
+def test_generate_json_meminta_json_bersekema_tanpa_alat_dan_mengembalikan_teks_serta_token():
+    klien = GeminiClient(api_key="kunci-uji")
+    terkirim = []
+
+    def request(method, path, body, http_options=None):
+        terkirim.append(body)
+        return types.HttpResponse(headers={}, body=json.dumps({
+            "candidates": [{"content": {"role": "model", "parts": [{"text": "menimbang", "thought": True}, {"text": '{"a": 1}'}]}}],
+            "usageMetadata": PEMAKAIAN}))
+
+    klien._client._api_client.request = request
+    skema = {"type": "object", "properties": {"a": {"type": "integer"}}, "required": ["a"]}
+    teks, token = klien.generate_json("isi pesan", "instruksi juri", skema)
+    assert teks == '{"a": 1}' and token == {"masuk": 120, "keluar": 30, "berpikir": 45}
+    konfig = terkirim[0]["generationConfig"]
+    assert konfig["responseMimeType"] == "application/json" and konfig["responseJsonSchema"] == skema
+    assert konfig["temperature"] == 0.0 and konfig["topP"] == klien.top_p
+    assert "tools" not in terkirim[0]
+    assert konfig.get("thinkingConfig", {}).get("includeThoughts") in (None, False)   # ringkasan penalaran tidak diminta
+    assert terkirim[0]["systemInstruction"]["parts"][0]["text"] == "instruksi juri"
+    assert terkirim[0]["contents"][0]["parts"][0]["text"] == "isi pesan"

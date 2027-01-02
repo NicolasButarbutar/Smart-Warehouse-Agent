@@ -225,16 +225,21 @@ def test_server_tidak_memuat_pustaka_berat(db):
     kode = (f"import sys; sys.path.insert(0, {str(SRC)!r}); import mcp_server; "
             f"mcp_server.buat_server({str(db)!r}); "
             "print(sorted({'torch', 'sentence_transformers', 'chromadb'} & set(sys.modules)))")
+    # timeout: anak proses yang menggantung gagal dan dimatikan, bukan menahan seluruh rangkaian tes
     keluaran = subprocess.run([sys.executable, "-c", kode], capture_output=True, text=True,
-                              check=True).stdout
+                              check=True, timeout=45).stdout
     assert keluaran.strip() == "[]"
 
 
 def test_transport_stdio(db):
-    transport = PythonStdioTransport(SRC / "mcp_server.py", args=["--db", str(db)])
+    # keep_alive=False: proses server ikut berhenti saat klien ditutup (bawaannya dibiarkan hidup)
+    transport = PythonStdioTransport(SRC / "mcp_server.py", args=["--db", str(db)], keep_alive=False)
 
     async def jalan():
         async with Client(transport) as klien:
             return (await klien.call_tool("cek_stok", {"sku": "SKU-E001"})).structured_content
 
-    assert asyncio.run(jalan())["ok"] is True
+    async def dengan_batas():
+        return await asyncio.wait_for(jalan(), timeout=45)
+
+    assert asyncio.run(dengan_batas())["ok"] is True

@@ -14,18 +14,18 @@ import gradio as gr
 
 import agent_core
 from agent_runtime import buat_llm_demo
-from ui.tema import APP_CSS  # noqa: F401  (diekspor untuk app.py)
 from ui.formatters import (
     format_jejak,
     format_kartu_sumber,
     format_pesan_galat,
     format_status_sistem,
     konversi_sitasi,
-    ubah_panah_latex,
     label_mode,
     titik_status,
+    ubah_panah_latex,
     validasi_input,
 )
+from ui.tema import APP_CSS  # noqa: F401  (diekspor untuk app.py)
 
 APP_JS = """
 document.addEventListener('click', function(e) {
@@ -344,6 +344,8 @@ def chat_handler(
         and "llm" in inspect.signature(runtime.ask).parameters
     ):
         ask_kwargs["llm"] = buat_llm_demo()
+    if "sesi_id" in inspect.signature(runtime.ask).parameters:
+        ask_kwargs["sesi_id"] = sesi_id_state
 
     def _worker() -> None:
         try:

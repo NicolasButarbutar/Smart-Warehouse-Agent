@@ -14,9 +14,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from warehouse_search import (  # noqa: E402
+    a_star_search,
     build_example_warehouse,
     uniform_cost_search,
-    a_star_search,
 )
 
 

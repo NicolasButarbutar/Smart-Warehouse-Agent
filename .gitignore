@@ -15,6 +15,11 @@ Thumbs.db
 data/processed/_probe_vectors.json
 docs/_report_build/
 
+# Cakupan tes dan log jejak agen (dibuat saat dijalankan)
+.coverage
+htmlcov/
+results/logs/
+
 # Rahasia dan artefak yang dibangkitkan ulang
 .env
 data/warehouse.db

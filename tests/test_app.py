@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sys
 import threading
-import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -19,13 +18,12 @@ from agent_runtime import AgentRuntime  # noqa: E402
 from ui.app_builder import (  # noqa: E402
     APP_JS,
     _bangun_pesan_jejak,
-    _runtime_sibuk,
     _runtime_siap,
+    _runtime_sibuk,
     build_blocks,
     chat_handler,
 )
 from ui.formatters import konversi_sitasi  # noqa: E402
-
 
 POTONGAN_CONTOH = {
     "doc_id": "SOP-03",
@@ -481,6 +479,7 @@ def test_app_js_has_tooltip_and_cross_tab_click():
 
 def test_skrip_demo_multiturn_dan_chilled():
     from google.genai import types
+
     import agent_runtime
 
     contents = [
@@ -510,6 +509,7 @@ def test_skrip_demo_multiturn_dan_chilled():
 
 def test_rejected_input_uses_gr_skip_and_toast_observer_in_js():
     import gradio as gr
+
     from ui.app_builder import APP_JS
 
     runtime = _FakeRuntime()
@@ -521,7 +521,6 @@ def test_rejected_input_uses_gr_skip_and_toast_observer_in_js():
 
 
 def test_penomoran_sumber_per_giliran_mulai_dari_satu():
-    from ui.app_builder import _format_hasil_akhir
     from ui.formatters import format_kartu_sumber
 
     sumber = [
